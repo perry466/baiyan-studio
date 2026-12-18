@@ -6,7 +6,8 @@
  * 终点为：部署成功（并探测站点可访问）/ 部署失败（附日志链接）/ 等待超时（附 Actions 链接）。
  *
  * 匿名调用 GitHub API 限 60 次/小时/IP：轮询间隔 15s、上限 6 分钟，最坏 24 次，
- * 正常每次发布只消耗 4~12 次。
+ * 正常每次发布只消耗 4~12 次。界面上的秒数由独立的 1 秒定时器刷新，
+ * 与 API 轮询解耦——否则计时会 15 秒才跳一次，看着像卡住。
  */
 export interface RepoInfo {
   owner: string;
@@ -82,84 +83,96 @@ export async function watchDeploy(
   const f = opts.fetchImpl ?? fetch;
   const sleep = opts.sleepImpl ?? sleepDefault;
   const start = Date.now();
-  const elapsed = () => Math.max(1, Math.round((Date.now() - start) / 1000));
+  const elapsed = () => Math.max(1, Math.floor((Date.now() - start) / 1000));
   const actionsUrl = `https://github.com/${info.owner}/${info.repo}/actions`;
-  let lastText = "";
 
-  const report = (text: string) => {
-    if (text !== lastText) {
-      lastText = text;
+  // 阶段文案（API 轮询时更新）与秒数（1 秒定时器刷新）解耦：
+  // 之前两者绑在一起，秒数只在每 15s 的 API 轮询返回时才变，看着像卡住。
+  let phase = "已推送，等待 GitHub 触发部署…";
+  let lastSent = "";
+  const render = () => {
+    const text = `${phase}（${elapsed()} 秒）`;
+    if (text !== lastSent) {
+      lastSent = text;
       progress(text);
     }
   };
+  render();
+  const ticker = setInterval(render, 1000);
 
-  while (Date.now() - start < timeoutMs) {
-    let run: RunLite | null = null;
-    let apiError = "";
+  try {
+    while (Date.now() - start < timeoutMs) {
+      let run: RunLite | null = null;
+      let apiError = "";
 
-    try {
-      const res = await f(
-        `https://api.github.com/repos/${encodeURIComponent(info.owner)}/${encodeURIComponent(info.repo)}/actions/runs?head_sha=${encodeURIComponent(sha)}&per_page=20`,
-        {
-          headers: { Accept: "application/vnd.github+json", "User-Agent": "baiyan-studio" },
-          signal: AbortSignal.timeout(10_000),
-        },
-      );
-      if (res.ok) {
-        const data = (await res.json()) as { workflow_runs?: RunLite[] };
-        const runs = data.workflow_runs ?? [];
-        run =
-          runs.find((r) => /deploy/i.test(r.name || "") || /deploy\.ya?ml$/i.test(r.path || "")) ||
-          runs[0] ||
-          null;
-      } else {
-        apiError = `HTTP ${res.status}`;
-      }
-    } catch (e) {
-      apiError = e instanceof Error ? e.message : String(e);
-    }
-
-    if (run) {
-      if (run.status === "completed") {
-        const conclusion = run.conclusion || "";
-        if (conclusion === "success") {
-          report(`部署完成，正在确认站点可访问…（${elapsed()} 秒）`);
-          const reachable = await probeSite(f, siteUrlFor(info), 45_000, sleep);
-          return {
-            ok: true,
-            message: `站点已上线（用时 ${elapsed()} 秒）${reachable ? "" : "；本机暂未探测到站点，稍等片刻刷新看看"}`,
-          };
+      try {
+        const res = await f(
+          `https://api.github.com/repos/${encodeURIComponent(info.owner)}/${encodeURIComponent(info.repo)}/actions/runs?head_sha=${encodeURIComponent(sha)}&per_page=20`,
+          {
+            headers: { Accept: "application/vnd.github+json", "User-Agent": "baiyan-studio" },
+            signal: AbortSignal.timeout(10_000),
+          },
+        );
+        if (res.ok) {
+          const data = (await res.json()) as { workflow_runs?: RunLite[] };
+          const runs = data.workflow_runs ?? [];
+          run =
+            runs.find((r) => /deploy/i.test(r.name || "") || /deploy\.ya?ml$/i.test(r.path || "")) ||
+            runs[0] ||
+            null;
+        } else {
+          apiError = `HTTP ${res.status}`;
         }
-        if (conclusion === "failure" || conclusion === "timed_out") {
+      } catch (e) {
+        apiError = e instanceof Error ? e.message : String(e);
+      }
+
+      if (run) {
+        if (run.status === "completed") {
+          const conclusion = run.conclusion || "";
+          if (conclusion === "success") {
+            phase = "部署完成，正在确认站点可访问…";
+            render();
+            const reachable = await probeSite(f, siteUrlFor(info), 45_000, sleep);
+            return {
+              ok: true,
+              message: `站点已上线（用时 ${elapsed()} 秒）${reachable ? "" : "；本机暂未探测到站点，稍等片刻刷新看看"}`,
+            };
+          }
+          if (conclusion === "failure" || conclusion === "timed_out") {
+            return {
+              ok: false,
+              message: `已推送，但站点部署失败（${elapsed()} 秒）。查看日志：${run.html_url || actionsUrl}`,
+            };
+          }
           return {
             ok: false,
-            message: `已推送，但站点部署失败（${elapsed()} 秒）。查看日志：${run.html_url || actionsUrl}`,
+            message: `已推送，但部署未完成（${conclusion || "未知状态"}，${elapsed()} 秒）。查看：${run.html_url || actionsUrl}`,
           };
         }
-        return {
-          ok: false,
-          message: `已推送，但部署未完成（${conclusion || "未知状态"}，${elapsed()} 秒）。查看：${run.html_url || actionsUrl}`,
-        };
-      }
 
-      if (run.status === "queued" || run.status === "pending" || run.status === "requested" || run.status === "waiting") {
-        report(`已推送，排队等待 GitHub 构建…（${elapsed()} 秒）`);
+        if (run.status === "queued" || run.status === "pending" || run.status === "requested" || run.status === "waiting") {
+          phase = "已推送，排队等待 GitHub 构建…";
+        } else {
+          phase = "GitHub Actions 正在构建部署…";
+        }
+      } else if (apiError) {
+        phase = `已推送，正在等待站点上线…（暂时取不到部署状态：${apiError}）`;
       } else {
-        report(`GitHub Actions 正在构建部署…（${elapsed()} 秒）`);
+        phase = "已推送，等待 GitHub 触发部署…";
       }
-    } else if (apiError) {
-      report(`已推送，正在等待站点上线…（暂时取不到部署状态：${apiError}）`);
-    } else {
-      report(`已推送，等待 GitHub 触发部署…（${elapsed()} 秒）`);
+      render();
+
+      await sleep(intervalMs);
     }
 
-    await sleep(intervalMs);
+    return {
+      ok: false,
+      message: `已推送，但等待上线超时（${Math.round(timeoutMs / 60000)} 分钟）。站点可能仍在部署，前往查看：${actionsUrl}`,
+    };
+  } finally {
+    clearInterval(ticker);
   }
-
-  return {
-    ok: false,
-    message: `已推送，但等待上线超时（${Math.round(timeoutMs / 60000)} 分钟）。站点可能仍在部署，前往查看：${actionsUrl}`,
-  };
 }
 
 /** 读取仓库 origin 并解析为 GitHub 信息（供 gitops 调用） */

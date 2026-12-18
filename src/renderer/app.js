@@ -155,8 +155,8 @@ function fillSettingsForm() {
   $("autoCheckInput").checked = s.autoCheckUpdate !== false;
   if ($("closeToTrayInput")) $("closeToTrayInput").checked = s.closeToTray !== false;
   $("updateRepoInput").value = s.updateRepo || "";
-  $("appVersion").value = "v" + (S.version || "1.0.2");
-  $("appVersionBadge").textContent = "当前 v" + (S.version || "1.0.2");
+  $("appVersion").value = "v" + (S.version || "1.0.3");
+  $("appVersionBadge").textContent = "当前 v" + (S.version || "1.0.3");
   updateSourceSub();
 }
 
@@ -202,7 +202,7 @@ async function boot() {
   try {
     const [settings, version, root] = await Promise.all([
       window.studio.settings.get().catch(() => null),
-      window.studio.version().catch(() => "1.0.2"),
+      window.studio.version().catch(() => "1.0.3"),
       window.studio.workspace.get().catch(() => null),
     ]);
     S.settings = settings || {};

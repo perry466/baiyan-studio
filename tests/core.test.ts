@@ -289,6 +289,37 @@ test("上线检测: 部署成功后回报上线并停止轮询", async () => {
   assert.equal(apiCalls, 1);
 });
 
+test("上线检测: 秒数每秒刷新，不等 API 轮询", async () => {
+  // 验证用户反馈的问题：之前秒数只在 API 轮询（15s）返回时才变，
+  // 现在由独立定时器每秒递增。注入压缩后的 sleep，让真实 2.6 秒内定时器 tick 两次。
+  const inProgress = new Response(
+    JSON.stringify({ workflow_runs: [{ name: "Deploy", status: "in_progress", conclusion: null }] }),
+    { status: 200, headers: { "content-type": "application/json" } },
+  );
+  const fakeFetch = (async () => inProgress) as typeof fetch;
+  const fastSleep = async (ms: number) => {
+    await new Promise<void>((r) => setTimeout(r, Math.min(ms, 20)));
+  };
+  const seen: string[] = [];
+  const r = await watchDeploy(
+    { owner: "x", repo: "y" },
+    "abc123",
+    {
+      fetchImpl: fakeFetch,
+      sleepImpl: fastSleep,
+      intervalMs: 40, // API 每 ~20ms 查一次（被 compress 到 20ms）
+      timeoutMs: 2_600,
+      onProgress: (m) => seen.push(m),
+    },
+  );
+  assert.equal(r.ok, false); // 超时
+  assert.match(r.message, /等待上线超时/);
+  // 去重后的秒数应跨至少 2 个不同值且递增，证明秒数独立于 API 在走
+  const secs = [...new Set(seen.map((m) => Number(/（(\d+) 秒）/.exec(m)?.[1] || 0)).filter((n) => n > 0))];
+  assert.ok(secs.length >= 2, `秒数应跨至少 2 个值，实际 ${JSON.stringify(secs)} from ${JSON.stringify(seen)}`);
+  assert.ok(secs[secs.length - 1] > secs[0], `秒数应递增: ${secs.join(",")}`);
+});
+
 test("上线检测: 部署失败附 Actions 日志链接", async () => {
   const fakeFetch = (async () =>
     new Response(
