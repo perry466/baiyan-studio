@@ -1,0 +1,89 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>白砚 · 启动中</title>
+<style>
+  :root{
+    --bg:#fcfcfa; --text:#1b1f24; --muted:#67707b; --accent:#9e3b2b; --accent-soft:rgb(158 59 43 / .1);
+    --font-sans:system-ui,-apple-system,"Segoe UI","PingFang SC","Microsoft YaHei",sans-serif;
+    --font-serif:"Songti SC","Noto Serif SC","SimSun",ui-serif,Georgia,serif;
+    --ease:cubic-bezier(.22,.61,.36,1);
+  }
+  *{margin:0;padding:0;box-sizing:border-box}
+  html,body{height:100%;overflow:hidden}
+  body{
+    display:grid;place-items:center;
+    background:var(--bg);color:var(--text);font-family:var(--font-sans);
+    -webkit-user-select:none;user-select:none;
+  }
+  .wrap{display:flex;flex-direction:column;align-items:center;gap:18px;text-align:center}
+
+  /* 印章：方章 + 「留」字，进场弹入 + 呼吸 */
+  .seal{
+    width:92px;height:92px;border-radius:22px;
+    background:var(--accent);
+    display:grid;place-items:center;
+    box-shadow:0 18px 44px -18px rgb(158 59 43 / .55);
+    animation:seal-in 620ms var(--ease) both, breathe 2.6s ease-in-out 620ms infinite;
+    position:relative;
+  }
+  .seal::after{
+    content:"";position:absolute;inset:7px;border-radius:16px;
+    border:2px solid rgb(252 252 250 / .3);
+  }
+  .seal span{
+    font-family:var(--font-serif);font-size:54px;font-weight:700;
+    color:var(--bg);line-height:1;transform:translateY(-2px);
+  }
+  @keyframes seal-in{
+    from{opacity:0;transform:translateY(16px) scale(.82) rotate(-6deg)}
+    to{opacity:1;transform:translateY(0) scale(1) rotate(0)}
+  }
+  @keyframes breathe{
+    0%,100%{transform:scale(1)}
+    50%{transform:scale(1.035)}
+  }
+
+  .brand{font-family:var(--font-serif);font-size:23px;font-weight:700;letter-spacing:.16em;animation:fade-up 500ms 180ms var(--ease) both}
+  .sub{font-size:12px;color:var(--muted);letter-spacing:.08em;animation:fade-up 500ms 260ms var(--ease) both}
+
+  /* 进度条：不确定态流动 */
+  .track{
+    width:190px;height:3px;border-radius:99px;background:var(--accent-soft);
+    overflow:hidden;margin-top:6px;animation:fade-up 500ms 340ms var(--ease) both;
+  }
+  .bar{
+    height:100%;width:40%;border-radius:99px;background:var(--accent);
+    animation:slide 1.25s var(--ease) infinite;
+  }
+  @keyframes slide{
+    0%{transform:translateX(-110%)}
+    100%{transform:translateX(360%)}
+  }
+  @keyframes fade-up{
+    from{opacity:0;transform:translateY(8px)}
+    to{opacity:1;transform:translateY(0)}
+  }
+
+  .status{font-size:12px;color:var(--muted);margin-top:2px;min-height:16px;opacity:.9}
+</style>
+</head>
+<body>
+  <div class="wrap">
+    <div class="seal"><span>留</span></div>
+    <div class="brand">白砚</div>
+    <div class="sub">CONTENT STUDIO</div>
+    <div class="track"><div class="bar"></div></div>
+    <div class="status" id="status">正在准备写作环境…</div>
+  </div>
+  <script>
+    // 主进程可通过 preload 注入状态文本；这里提供默认轮播，避免静止感
+    const steps = ['正在准备写作环境…', '连接本地仓库…', '载入站点配置…', '即将就绪…'];
+    let i = 0;
+    const el = document.getElementById('status');
+    setInterval(() => { i = (i + 1) % steps.length; if (el) el.textContent = steps[i]; }, 900);
+  </script>
+</body>
+</html>

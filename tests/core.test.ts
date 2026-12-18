@@ -1,0 +1,246 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import {
+  parseFrontMatter,
+  writeFields,
+  readField,
+} from "../src/main/core/frontmatter";
+import { readSiteConfig, writeNav, writeCategories } from "../src/main/core/siteconfig";
+import { compareVersions } from "../src/main/updates";
+import { readSettings, writeSettings, parseRepo } from "../src/main/core/settings";
+import { createPost, listPosts } from "../src/main/core/posts";
+import { resolveWorkspace } from "../src/main/core/workspace";
+import { countCategoryUsage, publish } from "../src/main/core/gitops";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+
+test("front matter: 打开即保存零字节差异", () => {
+  const text = [
+    "---",
+    "title: \"用内容集合管住二十篇文章\"",
+    "# 这是注释",
+    "category: tech",
+    "",
+    "draft: false",
+    "---",
+    "",
+    "正文第一行",
+    "正文第二行",
+  ].join("\n");
+  const fm = parseFrontMatter(text)!;
+  assert.equal(writeFields(fm, {}), text);
+});
+
+test("front matter: 只改目标字段，注释/空行/引号风格保留", () => {
+  const text = [
+    "---",
+    "title: \"旧标题\"",
+    "# 注释要留",
+    "category: tech",
+    "",
+    "draft: false",
+    "---",
+    "正文",
+  ].join("\n");
+  const fm = parseFrontMatter(text)!;
+  const out = writeFields(fm, { title: "新标题" });
+  assert.ok(out.includes('title: "新标题"'));
+  assert.ok(out.includes("# 注释要留"));
+  assert.ok(out.includes("category: tech"));
+  assert.ok(out.includes("\n\ndraft: false"));
+  assert.ok(out.includes("\n正文"));
+});
+
+test("front matter: CRLF 保留", () => {
+  const text = "---\r\ntitle: \"A\"\r\ncategory: tech\r\n---\r\n正文\r\n";
+  const fm = parseFrontMatter(text)!;
+  const out = writeFields(fm, { title: "B" });
+  assert.ok(out.includes('title: "B"'));
+  assert.ok(out.includes("\r\n"));
+  assert.ok(!out.includes("\n正文\n"));
+});
+
+test("front matter: 行内注释保留", () => {
+  const text = '---\ntitle: "A" # 标题注释\ncategory: tech\n---\n正文';
+  const fm = parseFrontMatter(text)!;
+  assert.equal(readField(fm, "title"), "A");
+  const out = writeFields(fm, { title: "B" });
+  assert.ok(out.includes('title: "B" # 标题注释'));
+});
+
+test("front matter: 新增字段插到 fm 末尾", () => {
+  const text = "---\ntitle: \"A\"\n---\n正文";
+  const fm = parseFrontMatter(text)!;
+  const out = writeFields(fm, { pinned: true });
+  assert.ok(out.includes("pinned: true"));
+  assert.ok(out.indexOf("pinned: true") < out.indexOf("---\n正文"));
+});
+
+test("site.config: 解析真实 nav 与 categories", () => {
+  const text = `export const site = {
+  nav: [
+    { label: "文章", labelEn: "Posts", href: "/posts/" },
+    { label: "分类", labelEn: "Categories", href: "/categories/", dropdown: "categories" },
+  ],
+  categories: [
+    { slug: "tech", label: "技术", labelEn: "Tech", description: "实现细节。" },
+  ],
+};`;
+  const cfg = readSiteConfig(text);
+  assert.equal(cfg.nav.length, 2);
+  assert.equal(cfg.nav[0].label, "文章");
+  assert.equal(cfg.nav[1].dropdown, "categories");
+  assert.equal(cfg.categories[0].slug, "tech");
+});
+
+test("site.config: 写回只替换 nav 块，categories 与注释不动", () => {
+  const text = `export const site = {
+  // 顶部注释
+  nav: [
+    { label: "文章", labelEn: "Posts", href: "/posts/" },
+  ],
+  categories: [
+    { slug: "tech", label: "技术", labelEn: "Tech" },
+  ],
+  name: "留白",
+};`;
+  const cfg = readSiteConfig(text);
+  const out = writeNav(text, [
+    ...cfg.nav,
+    { label: "新菜单", labelEn: "New", href: "/new/" },
+  ]);
+  assert.ok(out.includes('"新菜单"'));
+  assert.ok(out.includes("// 顶部注释"));
+  assert.ok(out.includes('slug: "tech"'));
+  assert.ok(out.includes('name: "留白"'));
+  const reread = readSiteConfig(out);
+  assert.equal(reread.nav.length, 2);
+});
+
+test("版本比较：语义化而非字符串", () => {
+  assert.ok(compareVersions("v0.10.0", "v0.9.0") > 0);
+  assert.ok(compareVersions("0.9.0", "0.10.0") < 0);
+  assert.equal(compareVersions("v1.2.3", "1.2.3"), 0);
+  assert.ok(compareVersions("1.3.0", "1.2.9") > 0);
+  assert.ok(compareVersions("2.0.0", "1.99.99") > 0);
+});
+
+/** 造一个最小临时仓库，返回 { root, ws, cleanup } */
+function tmpWorkspace(configText: string) {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "studio-test-"));
+  fs.mkdirSync(path.join(root, "src", "content", "posts"), { recursive: true });
+  fs.mkdirSync(path.join(root, "src", "content", "whispers"), { recursive: true });
+  fs.writeFileSync(path.join(root, "src", "site.config.ts"), configText, "utf-8");
+  return { root, ws: resolveWorkspace(root), cleanup: () => fs.rmSync(root, { recursive: true, force: true }) };
+}
+
+const REAL_STYLE_CONFIG = `export const site = {
+  nav: [
+    { label: "文章", labelEn: "Posts", href: "/posts/" },
+  ],
+  /**
+   * 分类表：栏目（单选、封闭集合）。
+   */
+  categories: [
+    {
+      slug: "tech",
+      label: "技术",
+      labelEn: "Tech",
+      description: "实现细节、工具链与踩过的坑。",
+    },
+    {
+      slug: "essay",
+      label: "随笔",
+      labelEn: "Essay",
+      description: "想法、阅读与摘记。",
+    },
+  ] as CategoryItem[],
+  categoryDefault: "uncategorized",
+};
+`;
+
+test("site.config: categories 多行风格写回零字节差异", () => {
+  const cfg = readSiteConfig(REAL_STYLE_CONFIG);
+  assert.equal(cfg.categories.length, 2);
+  assert.equal(cfg.categories[0].description, "实现细节、工具链与踩过的坑。");
+  assert.equal(writeCategories(REAL_STYLE_CONFIG, cfg.categories), REAL_STYLE_CONFIG);
+  assert.equal(writeNav(REAL_STYLE_CONFIG, cfg.nav), REAL_STYLE_CONFIG);
+});
+
+test("site.config: 改分类不动 nav / 注释 / 其它字段", () => {
+  const cfg = readSiteConfig(REAL_STYLE_CONFIG);
+  const next = [...cfg.categories, { slug: "notes", label: "笔记", labelEn: "Notes", description: "" }];
+  const out = writeCategories(REAL_STYLE_CONFIG, next);
+  assert.ok(out.includes('slug: "notes"'));
+  assert.ok(out.includes('{ label: "文章", labelEn: "Posts", href: "/posts/" }'));
+  assert.ok(out.includes("分类表：栏目（单选、封闭集合）"));
+  assert.ok(out.includes('categoryDefault: "uncategorized"'));
+  assert.equal(readSiteConfig(out).categories.length, 3);
+});
+
+test("settings: 局部更新与持久化、非法 repo 解析", () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "studio-settings-"));
+  try {
+    assert.equal(readSettings(dir).autoCheckUpdate, true);
+    writeSettings(dir, { root: "D:/blog", updateRepo: "perry466/liubai" });
+    const s = readSettings(dir);
+    assert.equal(s.root, "D:/blog");
+    assert.equal(s.updateRepo, "perry466/liubai");
+    assert.equal(s.buildCheckCmd, "pnpm check"); // 未覆盖的字段保留默认
+    writeSettings(dir, { skipVersion: "0.2.0" });
+    assert.equal(readSettings(dir).updateRepo, "perry466/liubai"); // 局部更新不丢字段
+    assert.deepEqual(parseRepo(" perry466/liubai "), { owner: "perry466", repo: "liubai" });
+    assert.equal(parseRepo("not-a-repo"), null);
+    assert.equal(parseRepo("a/b/c"), null);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("posts: 新建文章符合 schema 且可被列表读到", () => {
+  const t = tmpWorkspace(REAL_STYLE_CONFIG);
+  try {
+    const rel = createPost(t.ws, { title: "测试新文章", category: "tech" });
+    assert.match(rel, /^src\/content\/posts\/tech\/post-\d{8}-\d{6}\.md$/);
+    const text = fs.readFileSync(path.join(t.root, rel), "utf-8");
+    assert.ok(text.startsWith("---\n"));
+    assert.ok(text.includes('title: "测试新文章"'));
+    // description 必填且 ≥20 字符
+    const desc = /description: "([^"]*)"/.exec(text)?.[1] || "";
+    assert.ok(desc.length >= 20);
+    assert.ok(text.includes('category: "tech"'));
+    assert.ok(listPosts(t.ws).some((p) => p.path === rel && p.title === "测试新文章"));
+  } finally {
+    t.cleanup();
+  }
+});
+
+test("posts: 无效分类回退到第一个合法 slug", () => {
+  const t = tmpWorkspace(REAL_STYLE_CONFIG);
+  try {
+    const rel = createPost(t.ws, { title: "回退测试", category: "不存在的分类" });
+    const text = fs.readFileSync(path.join(t.root, rel), "utf-8");
+    assert.ok(text.includes('category: "tech"'));
+  } finally {
+    t.cleanup();
+  }
+});
+
+test("gitops: 分类使用计数与发布越界拒绝", async () => {
+  const t = tmpWorkspace(REAL_STYLE_CONFIG);
+  try {
+    createPost(t.ws, { title: "一篇", category: "tech" });
+    createPost(t.ws, { title: "二篇", category: "tech" });
+    createPost(t.ws, { title: "三篇", category: "essay" });
+    const usage = countCategoryUsage(t.ws);
+    assert.equal(usage.tech, 2);
+    assert.equal(usage.essay, 1);
+    // 越界路径在触碰 git 之前就被拒绝（publish 现在是异步）
+    const r = await publish(t.ws, ["../../outside.md"], "msg");
+    assert.equal(r.ok, false);
+    assert.match(r.message, /路径越界/);
+  } finally {
+    t.cleanup();
+  }
+});

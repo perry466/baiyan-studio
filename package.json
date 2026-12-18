@@ -1,0 +1,70 @@
+{
+  "name": "baiyan-studio",
+  "version": "1.0.0",
+  "description": "白砚 · 留白博客内容管理后台（可安装、可在线升级的桌面客户端）",
+  "main": "dist/main/index.js",
+  "author": "perry466",
+  "license": "MIT",
+  "private": true,
+  "scripts": {
+    "copy:assets": "node scripts/copy-assets.mjs",
+    "dev": "tsc && npm run copy:assets && electron .",
+    "build:ts": "tsc && npm run copy:assets",
+    "start": "electron .",
+    "test": "tsc -p tsconfig.tests.json && node --test dist-tests/tests/*.test.js",
+    "dist": "tsc && npm run copy:assets && electron-builder --win",
+    "dist:installer": "tsc && npm run copy:assets && electron-builder --win --x64",
+    "dist:portable": "tsc && npm run copy:assets && electron-builder --win --x64 portable"
+  },
+  "dependencies": {
+    "electron-updater": "^6.3.9"
+  },
+  "devDependencies": {
+    "electron": "^45.8.1",
+    "electron-builder": "^25.1.8",
+    "typescript": "^5.7.3",
+    "@types/node": "^22.10.5"
+  },
+  "build": {
+    "appId": "com.perry466.baiyan.studio",
+    "productName": "白砚",
+    "files": [
+      "dist/**/*",
+      "package.json"
+    ],
+    "directories": {
+      "output": "release"
+    },
+    "icon": "build/icon.ico",
+    "electronDist": "node_modules/electron/dist",
+    "publish": [
+      {
+        "provider": "github",
+        "owner": "perry466",
+        "repo": "baiyan-studio"
+      }
+    ],
+    "win": {
+      "icon": "build/icon.ico",
+      "target": [
+        { "target": "nsis", "arch": ["x64"] },
+        { "target": "portable", "arch": ["x64"] }
+      ],
+      "artifactName": "baiyan-studio-setup-${version}.exe"
+    },
+    "nsis": {
+      "oneClick": false,
+      "perMachine": false,
+      "allowToChangeInstallationDirectory": true,
+      "createDesktopShortcut": true,
+      "createStartMenuShortcut": true,
+      "shortcutName": "白砚",
+      "language": "2052",
+      "installerLanguages": ["zh_CN"],
+      "deleteAppDataOnUninstall": false
+    },
+    "portable": {
+      "artifactName": "白砚-绿色版-${version}.exe"
+    }
+  }
+}

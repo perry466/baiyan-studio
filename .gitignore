@@ -1,0 +1,19 @@
+# 依赖
+node_modules/
+
+# 编译产物
+dist/
+dist-tests/
+
+# 打包产物（安装包走 GitHub Release，不进源码仓库）
+release/
+release-*/
+*.exe
+*.blockmap
+latest.yml
+builder-debug.yml
+
+# 日志与临时
+*.log
+*.tmp
+.DS_Store

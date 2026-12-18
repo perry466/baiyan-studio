@@ -1,0 +1,38 @@
+# 白砚
+
+留白博客的内容管理后台，一个可安装、可在线升级的桌面客户端。
+
+- 文章、碎碎念、分类、菜单的可视化管理，写入站点时保真（不改注释与其它字段）。
+- 只提交勾选文件的发布流程；发布前可跑构建校验与自定义钩子。
+- 系统托盘常驻，关闭窗口默认最小化到托盘。
+- 从 GitHub Releases 检查并在线升级。
+
+## 开发
+
+```bash
+npm install
+npm run dev        # 开发模式（需先 npx electron . 或配置好 electron）
+npm run build:ts   # 编译 TypeScript + 复制静态资源
+npm test           # 运行测试
+```
+
+> Windows 下若在集成终端里 `ELECTRON_RUN_AS_NODE=1` 导致 Electron 启动异常，
+> 用 `env -u ELECTRON_RUN_AS_NODE ./node_modules/electron/dist/electron.exe .` 启动。
+
+## 打包
+
+```bash
+npm run dist:installer   # NSIS 安装版（可选安装目录）
+npm run dist:portable    # 绿色版
+```
+
+产物在 `release/`（或打包时指定的输出目录）。安装包与 `latest.yml` 发布到
+GitHub Releases 后，客户端即可在线升级。
+
+## 目录
+
+- `src/main/` — Electron 主进程（窗口、托盘、IPC、自动更新）
+- `src/main/core/` — 业务逻辑（front matter 保真、站点配置、文章、发布等）
+- `src/preload/` — 安全桥（`window.studio`）
+- `src/renderer/` — 界面（与博客同款 UI，自写弹窗/下拉）
+- `tests/` — 核心逻辑测试
