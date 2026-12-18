@@ -1,6 +1,6 @@
 {
   "name": "baiyan-studio",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "description": "白砚 · 留白博客内容管理后台（可安装、可在线升级的桌面客户端）",
   "main": "dist/main/index.js",
   "author": "perry466",
@@ -64,7 +64,7 @@
       "deleteAppDataOnUninstall": false
     },
     "portable": {
-      "artifactName": "白砚-绿色版-${version}.exe"
+      "artifactName": "baiyan-studio-portable-${version}.exe"
     }
   }
 }

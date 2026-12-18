@@ -12,6 +12,8 @@
  *  - 发布完成以「站点能打开文章」为准，Actions 只作超时后的失败判据
  */
 import { spawn } from "node:child_process";
+import fs from "node:fs";
+import path from "node:path";
 import type { Workspace } from "./workspace";
 import { ensureInside } from "./workspace";
 import { listPosts } from "./posts";
@@ -141,19 +143,57 @@ export interface PublishOptions {
   onProgress?: ProgressFn;
 }
 
-/** 执行设置里的构建校验命令（如 pnpm check），在提交前拦截坏稿 */
+/**
+ * 执行设置里的构建校验命令（如 pnpm check），在提交前拦截坏稿。
+ * 关键：命令大多依赖工作区 node_modules/.bin（如 astro），若依赖未安装，
+ * 放行会失去校验意义，直接报错又会给出看不懂的英文，因此这里做预检与友好提示。
+ */
 export async function runBuildCheck(ws: Workspace, cmd: string): Promise<{ ok: boolean; message: string }> {
   const command = (cmd || "pnpm check").trim();
+
+  // 预检 1：包管理器是否可用（pnpm/npm 未装时给出明确提示）
+  const pm = command.trim().split(/\s+/)[0] || "pnpm";
+  const pmFound = await commandExists(pm);
+  if (!pmFound) {
+    return {
+      ok: false,
+      message: `构建校验失败：找不到命令「${pm}」。请确认本机已安装 ${pm} 并加入 PATH；或在设置里把构建校验命令改成可用的命令 / 直接取消勾选“发布前运行构建校验”。`,
+    };
+  }
+
+  // 预检 2：工作区是否装了依赖（node_modules/.bin 不存在时，astro 这类脚本必然 “不是内部或外部命令”）
+  const binDir = path.join(ws.root, "node_modules", ".bin");
+  if (!fs.existsSync(binDir)) {
+    return {
+      ok: false,
+      message: `构建校验失败：工作区还没有安装依赖（找不到 node_modules）。请先在博客目录执行 pnpm install，再回来发布；或取消勾选“发布前运行构建校验”。`,
+    };
+  }
+
   const r = await exec(command, [], ws.root, { shell: true });
   const out = r.out;
   const err = r.err;
   if (r.ok) {
     return { ok: true, message: `构建校验通过：${command}${out ? "\n" + out.trim().slice(-600) : ""}` };
   }
+  const raw = (err || out || "命令未成功退出").trim();
+  // 把 cmd 的典型英文报错翻译成可操作提示
+  if (/不是内部或外部命令|not recognized|ENOENT|command not found/i.test(raw)) {
+    return {
+      ok: false,
+      message: `构建校验失败：命令「${command}」所需的程序找不到。常见原因是工作区依赖没装全，请在博客目录执行 pnpm install 后重试；或取消勾选“发布前运行构建校验”。\n\n原始错误：${raw.slice(-400)}`,
+    };
+  }
   return {
     ok: false,
-    message: `构建校验失败：${command}\n${(err || out || "命令未成功退出").trim().slice(-1500)}`,
+    message: `构建校验失败：${command}\n${raw.slice(-1500)}`,
   };
+}
+
+/** 在 Windows 用 where、其它平台用 which 判断命令是否可用 */
+function commandExists(cmd: string): Promise<boolean> {
+  const finder = process.platform === "win32" ? "where" : "which";
+  return exec(finder, [cmd], process.cwd(), { shell: true, timeoutMs: 10000 }).then((r) => r.ok);
 }
 
 /** 执行发布前钩子，{relpath} 替换为勾选文件路径（逐文件执行） */
