@@ -155,8 +155,8 @@ function fillSettingsForm() {
   $("autoCheckInput").checked = s.autoCheckUpdate !== false;
   if ($("closeToTrayInput")) $("closeToTrayInput").checked = s.closeToTray !== false;
   $("updateRepoInput").value = s.updateRepo || "";
-  $("appVersion").value = "v" + (S.version || "1.0.1");
-  $("appVersionBadge").textContent = "当前 v" + (S.version || "1.0.1");
+  $("appVersion").value = "v" + (S.version || "1.0.2");
+  $("appVersionBadge").textContent = "当前 v" + (S.version || "1.0.2");
   updateSourceSub();
 }
 
@@ -202,7 +202,7 @@ async function boot() {
   try {
     const [settings, version, root] = await Promise.all([
       window.studio.settings.get().catch(() => null),
-      window.studio.version().catch(() => "1.0.1"),
+      window.studio.version().catch(() => "1.0.2"),
       window.studio.workspace.get().catch(() => null),
     ]);
     S.settings = settings || {};
@@ -537,8 +537,10 @@ async function doPublish() {
   const picked = [...document.querySelectorAll("[data-chg]:checked")].map((el) => S.changes[+el.dataset.chg].path);
   if (!picked.length) { toast("没有勾选任何文件"); return; }
   const btn = $("btnPublish");
+  const prog = $("publishProgress");
   btn.disabled = true; btn.textContent = "发布中…";
-  $("publishProgress").classList.add("on");
+  prog.classList.remove("is-done");
+  prog.classList.add("on");
   $("publishStep").textContent = "准备中…";
   try {
     const r = await window.studio.git.publish(picked, $("commitMsg").value.trim(), {
@@ -546,14 +548,17 @@ async function doPublish() {
       checkCmd: (S.settings && S.settings.buildCheckCmd) || "pnpm check",
       hooks: (S.settings && S.settings.prePublishHooks) || [],
     });
-    $("publishStep").textContent = r.ok ? "✓ " + r.message : r.message;
+    $("publishStep").textContent = (r.ok ? "✓ " : "✗ ") + r.message;
     toast(r.message || (r.ok ? "发布完成" : "发布失败"), 8000);
-    if (r.ok) await loadStatus();
+    // 校验/上线检测失败时，推送可能已经成功，仍需刷新变更列表
+    await loadStatus().catch(() => {});
   } catch (e) {
     $("publishStep").textContent = "✗ " + e.message;
     toast("发布失败：" + e.message, 6000);
+  } finally {
+    prog.classList.add("is-done");
+    btn.disabled = false; btn.textContent = "确认发布";
   }
-  btn.disabled = false; btn.textContent = "确认发布";
 }
 
 /* ---- 更新（真实 IPC） ---- */

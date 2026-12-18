@@ -17,6 +17,7 @@ import path from "node:path";
 import type { Workspace } from "./workspace";
 import { ensureInside } from "./workspace";
 import { listPosts } from "./posts";
+import { repoInfoFromRemote, watchDeploy } from "./deploy";
 
 export interface Change {
   path: string; // 相对仓库根
@@ -279,7 +280,20 @@ export async function publish(
   const push = await git(ws, ["push"]);
   if (!push.ok) return { ok: false, message: `git push 失败：${push.err}` };
 
-  return { ok: true, message: "已推送，等待站点上线…" };
+  // 推送成功：真正等待 GitHub Actions 部署完成，而不是只丢一句静态文案
+  progress("已推送，等待站点上线…");
+  const remote = await git(ws, ["remote", "get-url", "origin"]);
+  const info = remote.ok ? repoInfoFromRemote(remote.out) : null;
+  if (!info) {
+    return { ok: true, message: "已推送，站点即将上线（未识别到 GitHub 远端，无法自动检测上线进度）" };
+  }
+  const rev = await git(ws, ["rev-parse", "HEAD"]);
+  const sha = rev.out.trim();
+  if (!sha) {
+    return { ok: true, message: "已推送，等待站点上线…（读不到提交号，请稍后刷新查看）" };
+  }
+
+  return watchDeploy(info, sha, { onProgress: progress });
 }
 
 function pathResolve(ws: Workspace, p: string): string {

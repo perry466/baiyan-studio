@@ -11,6 +11,7 @@ import { readSettings, writeSettings, parseRepo } from "../src/main/core/setting
 import { createPost, listPosts } from "../src/main/core/posts";
 import { resolveWorkspace } from "../src/main/core/workspace";
 import { countCategoryUsage, publish } from "../src/main/core/gitops";
+import { parseGitHubRepo, siteUrlFor, watchDeploy } from "../src/main/core/deploy";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -243,4 +244,72 @@ test("gitops: 分类使用计数与发布越界拒绝", async () => {
   } finally {
     t.cleanup();
   }
+});
+
+test("上线检测: 解析 GitHub 远端与站点地址", () => {
+  assert.deepEqual(parseGitHubRepo("https://github.com/perry466/perry466.github.io.git"), {
+    owner: "perry466",
+    repo: "perry466.github.io",
+  });
+  assert.deepEqual(parseGitHubRepo("git@github.com:perry466/blog.git"), { owner: "perry466", repo: "blog" });
+  assert.equal(parseGitHubRepo("https://gitlab.com/a/b"), null);
+  assert.equal(siteUrlFor({ owner: "perry466", repo: "perry466.github.io" }), "https://perry466.github.io/");
+  assert.equal(siteUrlFor({ owner: "perry466", repo: "blog" }), "https://perry466.github.io/blog/");
+});
+
+test("上线检测: 部署成功后回报上线并停止轮询", async () => {
+  let apiCalls = 0;
+  const fakeFetch = (async (input: any) => {
+    const url = String(input);
+    if (url.includes("/actions/runs")) {
+      apiCalls++;
+      return new Response(
+        JSON.stringify({
+          workflow_runs: [
+            {
+              name: "Deploy",
+              status: "completed",
+              conclusion: "success",
+              html_url: "https://github.com/x/y/actions/runs/1",
+            },
+          ],
+        }),
+        { status: 200, headers: { "content-type": "application/json" } },
+      );
+    }
+    return new Response("<html></html>", { status: 200 });
+  }) as typeof fetch;
+  const r = await watchDeploy({ owner: "x", repo: "y" }, "abc123", {
+    fetchImpl: fakeFetch,
+    intervalMs: 1,
+    timeoutMs: 5000,
+  });
+  assert.equal(r.ok, true);
+  assert.match(r.message, /站点已上线/);
+  assert.equal(apiCalls, 1);
+});
+
+test("上线检测: 部署失败附 Actions 日志链接", async () => {
+  const fakeFetch = (async () =>
+    new Response(
+      JSON.stringify({
+        workflow_runs: [
+          {
+            name: "Deploy",
+            status: "completed",
+            conclusion: "failure",
+            html_url: "https://github.com/x/y/actions/runs/9",
+          },
+        ],
+      }),
+      { status: 200, headers: { "content-type": "application/json" } },
+    )) as typeof fetch;
+  const r = await watchDeploy({ owner: "x", repo: "y" }, "abc123", {
+    fetchImpl: fakeFetch,
+    intervalMs: 1,
+    timeoutMs: 5000,
+  });
+  assert.equal(r.ok, false);
+  assert.match(r.message, /部署失败/);
+  assert.match(r.message, /actions\/runs\/9/);
 });
