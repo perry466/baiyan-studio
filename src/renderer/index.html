@@ -114,6 +114,8 @@ svg{display:block}
 .btn--primary{background:var(--color-accent);color:#fff;border-color:var(--color-accent)}
 .btn--primary:hover{background:var(--color-accent-hover);border-color:var(--color-accent-hover)}
 .btn--ghost{border-color:transparent;background:transparent}
+.btn.is-busy{opacity:.7;cursor:progress;position:relative;padding-left:32px}
+.btn.is-busy::before{content:"";position:absolute;left:11px;width:12px;height:12px;border:2px solid var(--color-border-strong);border-top-color:var(--color-accent);border-radius:50%;animation:spin .7s linear infinite}
 .view{flex:1;min-height:0;display:none}
 .view.active{display:flex}
 
@@ -173,6 +175,10 @@ svg{display:block}
 .prose ul{padding-left:1.4em;margin:0 0 var(--space-4)}
 .prose .figure{border:1px solid var(--color-border);border-radius:var(--radius-card);padding:var(--space-5);text-align:center;color:var(--color-faint);background:var(--color-surface);font-size:var(--text-xs);margin:var(--space-4) 0}
 .prose .figure svg{width:40px;height:40px;margin:0 auto 8px;color:var(--color-border-strong)}
+.gallery-preview{display:grid;grid-template-columns:repeat(auto-fill,minmax(180px,1fr));gap:var(--space-3);margin-top:var(--space-4)}
+.gallery-preview figure{margin:0}
+.gallery-preview img{width:100%;aspect-ratio:4/3;object-fit:cover;border-radius:var(--radius-md);display:block}
+.gallery-preview figcaption{font-size:var(--text-xs);color:var(--color-faint);margin-top:4px}
 
 /* ============ 碎碎念视图 ============ */
 .solo-view{overflow:auto;padding:var(--space-8) clamp(24px,6vw,72px)}
@@ -345,6 +351,14 @@ code{font-family:var(--font-mono);font-size:.92em;background:var(--color-code-bg
       </button>
 
       <div class="nav__label" style="margin-top:12px">站点管理</div>
+      <button class="nav-item" data-view="pages">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M4 4h16v16H4z"/><path d="M8 9h8M8 13h8M8 17h5"/></svg>
+        <span class="nav-item__label">页面</span> <span class="nav-item__count" id="navCountPages">0</span>
+      </button>
+      <button class="nav-item" data-view="site">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="8" r="4"/><path d="M4 21a8 8 0 0 1 16 0"/></svg>
+        <span class="nav-item__label">站点信息</span>
+      </button>
       <button class="nav-item" data-view="menu">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M4 6h16M4 12h16M4 18h16"/><circle cx="8" cy="6" r="1.4" fill="currentColor" stroke="none"/><circle cx="12" cy="12" r="1.4" fill="currentColor" stroke="none"/><circle cx="16" cy="18" r="1.4" fill="currentColor" stroke="none"/></svg>
         <span class="nav-item__label">菜单</span> <span class="nav-item__count" id="navCountMenu">0</span>
@@ -470,6 +484,80 @@ code{font-family:var(--font-mono);font-size:.92em;background:var(--color-code-bg
       </div></div>
     </section>
 
+    <!-- 页面管理视图 -->
+    <section class="view" id="view-pages">
+      <div class="list-pane">
+        <div class="list-pane__head">
+          <h2>站点页面</h2>
+          <button class="btn btn--ghost" style="padding:3px 7px;font-size:var(--text-xs)" id="btnNewPage">＋ 新建</button>
+        </div>
+        <div class="list-scroll" id="pageList"></div>
+      </div>
+      <div class="work-area">
+        <div class="mode-bar">
+          <div class="mode-tabs" id="pageModeTabs">
+            <button data-mode="edit" class="on">编辑</button>
+            <button data-mode="preview" class="on">预览</button>
+          </div>
+          <div class="save-state"><span class="dot-status"></span><span id="pageSaveState">未打开页面</span></div>
+          <div class="topbar__spacer"></div>
+          <button class="btn" style="font-size:var(--text-xs)" id="btnDeletePage">删除</button>
+          <button class="btn btn--primary" style="font-size:var(--text-xs)" id="btnSavePage">保存</button>
+        </div>
+        <div class="panes" id="pagePanes">
+          <div class="pane" id="pageEditPane">
+            <div class="pane__head"><span>页面正文</span><span class="lang">Markdown</span></div>
+            <div class="editor-scroll">
+              <div class="field field--title"><label>标题</label><input id="pageTitleInput" value=""></div>
+              <div class="field-row">
+                <div class="field"><label>英文名</label><input id="pageTitleEnInput" placeholder="可选"></div>
+                <div class="field"><label>页面类型</label>
+                  <div class="select" id="pageTemplateSelect"><div class="select__trigger"><span class="select__value placeholder">请选择</span><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="m6 9 6 6 6-6"/></svg></div><div class="select__menu"></div></div>
+                </div>
+              </div>
+              <div class="field"><label>简介</label><textarea rows="2" id="pageDescInput" placeholder="一两句介绍这个页面"></textarea></div>
+              <div class="field"><label>文章分类（仅「文章列表」类型有效）</label>
+                <div class="select" id="pageCategorySelect"><div class="select__trigger"><span class="select__value placeholder">全部文章</span><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="m6 9 6 6 6-6"/></svg></div><div class="select__menu"></div></div>
+              </div>
+              <div class="field"><label>正文</label><textarea class="md-editor" id="pageMdInput" placeholder="选一个页面开始编辑…"></textarea></div>
+            </div>
+          </div>
+          <div class="pane" id="pagePreviewPane">
+            <div class="pane__head"><span>预览</span><span class="lang" id="pageHrefHint">/p/</span></div>
+            <div class="preview-scroll"><article class="prose" id="pagePreview"></article></div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- 站点信息视图 -->
+    <section class="view" id="view-site">
+      <div class="solo-view"><div class="solo-inner">
+        <div class="view-head"><h1>站点信息</h1><p>这些字段都来自 <code>site.config.ts</code>，在这里改会保真写回（不动注释与其它字段），发布后站点生效。</p></div>
+        <div class="publish-card" style="padding:var(--space-5)">
+          <div class="field-row">
+            <div class="field"><label>站点名（中文）</label><input id="siteNameInput" placeholder="留白"></div>
+            <div class="field"><label>站点名（英文）</label><input id="siteNameEnInput" placeholder="Whitespace"></div>
+          </div>
+          <div class="field"><label>站点定位（一句话，用于首页标题与 SEO）</label><input id="siteDescInput" placeholder="技术、项目与长期记录"></div>
+          <div class="field-row">
+            <div class="field"><label>署名（全站唯一作者）</label><input id="siteAuthorInput" placeholder="示例作者"></div>
+            <div class="field"><label>建站年份</label><input id="siteStartYearInput" placeholder="2026"></div>
+          </div>
+          <div class="field"><label>个人简介（首页介绍卡片）</label><textarea rows="3" id="siteBioInput" placeholder="一两句介绍自己"></textarea></div>
+          <div class="field"><label>首页打字机句子（每行一句，建议 1–4 句、每句 20 字内）</label><textarea rows="4" id="siteLinesInput" placeholder="一行一句"></textarea></div>
+          <div class="field-row">
+            <div class="field"><label>版权声明</label><input id="siteCopyrightInput" placeholder="CC BY-NC-SA 4.0"></div>
+            <div class="field"><label>ICP 备案号（留空不显示）</label><input id="siteIcpInput" placeholder="留空即可"></div>
+          </div>
+          <div style="display:flex;gap:8px;margin-top:var(--space-4)">
+            <button class="btn btn--primary" id="btnSaveSite">保存站点信息</button>
+            <span style="font-size:var(--text-xs);color:var(--color-faint);align-self:center">内容单语、界面双语；改完发布后生效</span>
+          </div>
+        </div>
+      </div></div>
+    </section>
+
     <!-- 菜单管理视图 -->
     <section class="view" id="view-menu">
       <div class="solo-view"><div class="solo-inner" style="max-width:860px">
@@ -483,7 +571,7 @@ code{font-family:var(--font-mono);font-size:.92em;background:var(--color-code-bg
           <div id="menuList"></div>
           <div style="margin-top:var(--space-4);font-size:var(--text-xs);color:var(--color-faint);line-height:1.8">
             <strong style="color:var(--color-text-soft)">菜单链接怎么填？</strong>点「新增菜单」后，从「链接到哪个页面」里挑一个站点已有的页面即可，不必手打路径。<br>
-            <span style="color:var(--color-accent)">为什么点开是 404？</span>因为链接指向的页面在博客里还不存在。想在菜单里加一个新栏目（比如「友链」），要先在博客里建好那个页面并发布，它才会出现在可选列表里。<br>
+            <span style="color:var(--color-accent)">想加一个还不存在的页面？</span>先到左侧「页面」→「新建」，选好类型（图文 / 文章列表 / 相册 / 碎碎念）建好并发布，它会自动出现在这里的可选列表里。<br>
             「分类下拉」是特殊菜单，选项由站点分类自动生成，不用选页面。<br>
             顺序即显示顺序；改动写入 <code>site.config.ts</code> 的 <code>nav</code> 数组（保真写回，不动注释与其他字段），发布后站点生效。
           </div>
@@ -552,10 +640,11 @@ code{font-family:var(--font-mono);font-size:.92em;background:var(--color-code-bg
           </div>
           <div class="field"><label>自动检查更新</label><input type="checkbox" id="autoCheckInput" checked></div>
           <div class="field"><label>关闭窗口时最小化到托盘（不退出）</label><input type="checkbox" id="closeToTrayInput" checked></div>
-          <div style="display:flex;gap:8px;margin-top:var(--space-4);align-items:center">
+          <div style="display:flex;gap:8px;margin-top:var(--space-4);align-items:center;flex-wrap:wrap">
             <button class="btn" id="btnCheckUpdate">检查更新</button>
-            <span style="font-size:var(--text-xs);color:var(--color-faint)">升级方式：下载新版 → 校验 → 就地替换 → 重启</span>
+            <span id="checkStatus" style="font-size:var(--text-xs);color:var(--color-muted);min-width:120px">尚未检查</span>
           </div>
+          <div style="font-size:var(--text-xs);color:var(--color-faint);margin-top:6px">升级方式：下载新版 → 校验 → 就地替换 → 重启</div>
         </div>
       </div></div>
     </section>

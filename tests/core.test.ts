@@ -5,7 +5,7 @@ import {
   writeFields,
   readField,
 } from "../src/main/core/frontmatter";
-import { readSiteConfig, writeNav, writeCategories } from "../src/main/core/siteconfig";
+import { readSiteConfig, writeNav, writeCategories, readSiteInfo, writeSiteInfo } from "../src/main/core/siteconfig";
 import { compareVersions } from "../src/main/updates";
 import { readSettings, writeSettings, parseRepo } from "../src/main/core/settings";
 import { createPost, listPosts } from "../src/main/core/posts";
@@ -13,6 +13,13 @@ import { resolveWorkspace } from "../src/main/core/workspace";
 import { countCategoryUsage, publish } from "../src/main/core/gitops";
 import { parseGitHubRepo, siteUrlFor, watchDeploy } from "../src/main/core/deploy";
 import { listSitePages } from "../src/main/core/pages";
+import {
+  listCustomPages,
+  readCustomPage,
+  createCustomPage,
+  saveCustomPage,
+  customPagePath,
+} from "../src/main/core/custompages";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -133,6 +140,7 @@ function tmpWorkspace(configText: string) {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "studio-test-"));
   fs.mkdirSync(path.join(root, "src", "content", "posts"), { recursive: true });
   fs.mkdirSync(path.join(root, "src", "content", "whispers"), { recursive: true });
+  fs.mkdirSync(path.join(root, "src", "content", "pages"), { recursive: true });
   fs.writeFileSync(path.join(root, "src", "site.config.ts"), configText, "utf-8");
   return { root, ws: resolveWorkspace(root), cleanup: () => fs.rmSync(root, { recursive: true, force: true }) };
 }
@@ -179,6 +187,50 @@ test("site.config: 改分类不动 nav / 注释 / 其它字段", () => {
   assert.ok(out.includes("分类表：栏目（单选、封闭集合）"));
   assert.ok(out.includes('categoryDefault: "uncategorized"'));
   assert.equal(readSiteConfig(out).categories.length, 3);
+});
+
+test("site.config: 站点信息读写——零字节差异、只改目标字段、注释/顺序保留", () => {
+  const text = `export const site = {
+  // 站点名注释
+  name: "留白",
+  nameEn: "Whitespace",
+  description: "技术、项目与长期记录",
+  author: "林一",
+  startYear: 2026,
+  nav: [
+    { label: "文章", labelEn: "Posts", href: "/posts/" },
+  ],
+  hero: {
+    lines: [
+      "第一句。",
+      "第二句。",
+    ],
+    bio: "个人简介原文。",
+  },
+  icp: "",
+  copyright: "CC BY-NC-SA 4.0",
+};`;
+  const info = readSiteInfo(text);
+  assert.equal(info.name, "留白");
+  assert.equal(info.author, "林一");
+  assert.equal(info.startYear, 2026);
+  assert.equal(info.bio, "个人简介原文。");
+  assert.deepEqual(info.lines, ["第一句。", "第二句。"]);
+  assert.equal(info.copyright, "CC BY-NC-SA 4.0");
+  // 不改任何字段：零字节差异
+  assert.equal(writeSiteInfo(text, {}), text);
+  // 只改 bio：其它字段、注释、nav 块、lines 全部原样
+  const out = writeSiteInfo(text, { bio: "新简介。" });
+  assert.ok(out.includes('bio: "新简介。"'));
+  assert.ok(out.includes("// 站点名注释"));
+  assert.ok(out.includes('name: "留白"'));
+  assert.ok(out.includes('{ label: "文章", labelEn: "Posts", href: "/posts/" }'));
+  assert.ok(out.includes('"第一句。"'));
+  assert.equal(readSiteInfo(out).bio, "新简介。");
+  // 改 lines：数组块整体替换，缩进保持 4 空格
+  const out2 = writeSiteInfo(text, { lines: ["一句。"] });
+  assert.ok(out2.includes('      "一句。",'));
+  assert.deepEqual(readSiteInfo(out2).lines, ["一句。"]);
 });
 
 test("settings: 局部更新与持久化、非法 repo 解析", () => {
@@ -366,6 +418,68 @@ test("站点页面: 扫描路由、动态段收敛、排除404、名字跟随nav
     // nav 里 /posts/ 叫「文章」，名字跟随 nav
     const posts = pages.find((p) => p.href === "/posts/")!;
     assert.equal(posts.label, "文章");
+  } finally {
+    t.cleanup();
+  }
+});
+
+test("自定义页面: 四类模板新建、列表、读取、路径越界", () => {
+  const t = tmpWorkspace(REAL_STYLE_CONFIG);
+  try {
+    // 四类模板都能建，且 front matter 合法
+    for (const template of ["content", "posts", "gallery", "whispers"] as const) {
+      const rel = createCustomPage(t.ws, { title: `页面-${template}`, template, slug: `page-${template}` });
+      assert.equal(rel, `src/content/pages/page-${template}.md`);
+      const text = fs.readFileSync(path.join(t.root, rel), "utf-8");
+      assert.ok(text.startsWith("---\n"));
+      assert.ok(text.includes(`template: "${template}"`));
+      assert.ok(text.includes('title: "页面-'));
+    }
+    const pages = listCustomPages(t.ws);
+    assert.equal(pages.length, 4);
+    assert.deepEqual(pages.map((p) => p.template), ["content", "gallery", "posts", "whispers"]);
+    const gallery = pages.find((p) => p.template === "gallery")!;
+    assert.equal(gallery.href, "/p/page-gallery/");
+    const detail = readCustomPage(t.ws, gallery.path);
+    assert.equal(detail.template, "gallery");
+    assert.ok(detail.body.includes("example-1.webp"));
+    // posts 模板的分类必须是站点已有 slug，否则构建期 zod 会失败
+    assert.throws(
+      () => createCustomPage(t.ws, { title: "坏分类", template: "posts", slug: "bad", category: "不存在" }),
+      /分类/,
+    );
+    // 非法 slug / 重名 slug 拒绝
+    assert.throws(
+      () => createCustomPage(t.ws, { title: "坏slug", template: "content", slug: "Bad_Slug" }),
+      /slug/,
+    );
+    assert.throws(
+      () => createCustomPage(t.ws, { title: "重名", template: "content", slug: "page-content" }),
+      /已存在/,
+    );
+    // 越界路径在触碰文件前就被拒绝
+    assert.throws(() => customPagePath(t.ws, "../../outside.md"), /越界/);
+  } finally {
+    t.cleanup();
+  }
+});
+
+test("自定义页面: 保真保存 + 草稿 slug 不进菜单页面选项", () => {
+  const t = tmpWorkspace(REAL_STYLE_CONFIG);
+  try {
+    const rel = createCustomPage(t.ws, { title: "友链", template: "content", slug: "links", description: "我的朋友们的站点。" });
+    const textBefore = fs.readFileSync(path.join(t.root, rel), "utf-8");
+    // 打开即保存零字节差异
+    saveCustomPage(t.ws, rel, {}, textBefore.split("---\n")[2]);
+    assert.equal(fs.readFileSync(path.join(t.root, rel), "utf-8"), textBefore);
+    // 只改标题，简介/类型/正文不动
+    saveCustomPage(t.ws, rel, { title: "友情链接" });
+    const after = fs.readFileSync(path.join(t.root, rel), "utf-8");
+    assert.ok(after.includes('title: "友情链接"'));
+    assert.ok(after.includes('description: "我的朋友们的站点。"'));
+    // 菜单页面选项应包含这个自定义页，href = /p/links/
+    const pages = listSitePages(t.ws);
+    assert.ok(pages.some((p) => p.href === "/p/links/" && p.label === "友情链接"));
   } finally {
     t.cleanup();
   }

@@ -3,6 +3,7 @@ const $ = (id) => document.getElementById(id);
 const S = {
   root: null, posts: [], whispers: [], cur: null, dirty: false, config: null, pages: [],
   changes: [], settings: null, version: "", usage: {}, updateVersion: "",
+  sitePages: [], curPage: null, pageDirty: false, siteInfo: null,
 };
 
 /** 侧栏计数：全部跟随真实数据，增删改后即时刷新（不再硬编码） */
@@ -12,6 +13,7 @@ function renderNavCounts() {
   set("navCountWhispers", S.whispers.length);
   set("navCountCats", (S.config && S.config.categories || []).length);
   set("navCountMenu", (S.config && S.config.nav || []).length);
+  set("navCountPages", S.sitePages.length);
   set("navCountPublish", S.changes.length);
 }
 
@@ -258,7 +260,10 @@ async function boot() {
 }
 
 async function loadAll() {
-  await Promise.all([loadPosts(), loadConfig(), loadWhispers(), loadStatus(), loadUsage()]);
+  await Promise.all([
+    loadPosts(), loadConfig(), loadWhispers(), loadStatus(), loadUsage(),
+    loadSitePages(), loadSiteInfo(),
+  ]);
 }
 
 async function loadPosts() {
@@ -513,6 +518,216 @@ async function deleteCategory(i) {
   await saveCategories();
 }
 
+/* ---- 自定义页面（/p/{slug}/，四类模板） ---- */
+const TEMPLATE_LABELS = {
+  content: "图文页面",
+  posts: "文章列表",
+  gallery: "相册",
+  whispers: "碎碎念页",
+};
+
+async function loadSitePages() {
+  S.sitePages = await window.studio.pages.list();
+  renderPageList();
+  renderNavCounts();
+  // 菜单的页面选项依赖 config:pages（含自定义页），重新拉一次
+  try { S.pages = await window.studio.config.pages(); } catch { /* 不影响页面管理 */ }
+}
+
+function renderPageList() {
+  const el = $("pageList");
+  if (!el) return;
+  el.innerHTML = S.sitePages.map((p) => `
+    <button class="post-card ${S.curPage === p.path ? "active" : ""}" data-page="${escapeHtml(p.path)}">
+      <div class="post-card__top">
+        <span class="cat-chip">${escapeHtml(TEMPLATE_LABELS[p.template] || p.template)}</span>
+        ${p.draft ? '<span style="font-size:10px;color:var(--color-amber)">草稿</span>' : ""}
+      </div>
+      <div class="post-card__title">${escapeHtml(p.title || p.slug)}</div>
+      <div class="post-card__meta"><span>${escapeHtml(p.href)}</span></div>
+    </button>`).join("") || '<div style="padding:16px;color:var(--color-faint);font-size:var(--text-sm)">还没有页面，点「新建」开始</div>';
+}
+
+function fillPageSelects() {
+  if (!S.config) return;
+  const cats = S.config.categories || [];
+  const root = $("pageCategorySelect");
+  if (root) {
+    const opts = [{ value: "", label: "全部文章" }, ...cats.map((c) => ({ value: c.slug, label: `${c.label} · ${c.slug}` }))];
+    if (!root._bound) { bindSelect("pageCategorySelect", opts, "", () => markPageDirty()); root._bound = true; }
+    else { const cur = root._getValue() || ""; root._setOptions(opts, cats.some((c) => c.slug === cur) ? cur : ""); }
+  }
+  const tpl = $("pageTemplateSelect");
+  if (tpl && !tpl._bound) {
+    bindSelect("pageTemplateSelect", Object.entries(TEMPLATE_LABELS).map(([value, label]) => ({ value, label })), "content", () => markPageDirty());
+    tpl._bound = true;
+  }
+}
+
+function markPageDirty() {
+  S.pageDirty = true;
+  $("pageSaveState").textContent = "未保存的改动";
+}
+
+async function openPage(rel) {
+  try {
+    const page = await window.studio.pages.read(rel);
+    S.curPage = rel; S.pageDirty = false;
+    $("pageTitleInput").value = page.fields.title || "";
+    $("pageTitleEnInput").value = page.fields.titleEn || "";
+    $("pageDescInput").value = page.fields.description || "";
+    $("pageMdInput").value = page.body || "";
+    if ($("pageTemplateSelect") && $("pageTemplateSelect")._setValue) $("pageTemplateSelect")._setValue(page.template || "content");
+    fillPageSelects();
+    if ($("pageCategorySelect") && $("pageCategorySelect")._setValue) $("pageCategorySelect")._setValue(page.fields.category || "");
+    $("pageHrefHint").textContent = page.href;
+    $("pageSaveState").textContent = "已载入 · " + rel.split("/").pop();
+    renderPageList();
+    renderPagePreview();
+  } catch (e) { toast("打开页面失败：" + e.message, 5000); }
+}
+
+function clearPageEditor() {
+  S.curPage = null; S.pageDirty = false;
+  ["pageTitleInput", "pageTitleEnInput", "pageDescInput", "pageMdInput"].forEach((id) => { $(id).value = ""; });
+  $("pageHrefHint").textContent = "/p/";
+  $("pageSaveState").textContent = "未打开页面";
+  renderPageList(); renderPagePreview();
+}
+
+function renderPagePreview() {
+  const src = $("pageMdInput")?.value || "";
+  const title = $("pageTitleInput")?.value || "";
+  const tpl = ($("pageTemplateSelect") && $("pageTemplateSelect")._getValue && $("pageTemplateSelect")._getValue()) || "content";
+  let html = `<h1>${escapeHtml(title)}</h1>`;
+  const inline = (s) => escapeHtml(s)
+    .replace(/`([^`]+)`/g, "<code>$1</code>")
+    .replace(/\*\*([^*]+)\*\*/g, "<b>$1</b>");
+  const lines = src.split("\n");
+  let i = 0, listOpen = false, images = [];
+  while (i < lines.length) {
+    const l = lines[i];
+    if (l.startsWith("```")) {
+      const code = []; let i2 = i + 1;
+      while (i2 < lines.length && !lines[i2].startsWith("```")) code.push(lines[i2++]);
+      html += `<pre><code>${escapeHtml(code.join("\n"))}</code></pre>`; i = i2 + 1; continue;
+    }
+    if (l.startsWith("## ")) { if (listOpen) { html += "</ul>"; listOpen = false; } html += `<h2>${inline(l.slice(3))}</h2>`; i++; continue; }
+    if (l.startsWith("> ")) { if (listOpen) { html += "</ul>"; listOpen = false; } html += `<blockquote>${inline(l.slice(2))}</blockquote>`; i++; continue; }
+    const img = /^!\[([^\]]*)\]\(([^)]+)\)$/.exec(l.trim());
+    if (img && tpl === "gallery") { images.push(`<figure><img src="${escapeHtml(img[2])}" alt="${escapeHtml(img[1])}"><figcaption>${escapeHtml(img[1])}</figcaption></figure>`); i++; continue; }
+    if (l.startsWith("- ")) { if (!listOpen) { html += "<ul>"; listOpen = true; } html += `<li>${inline(l.slice(2))}</li>`; i++; continue; }
+    if (!l.trim()) { if (listOpen) { html += "</ul>"; listOpen = false; } i++; continue; }
+    if (listOpen) { html += "</ul>"; listOpen = false; }
+    html += `<p>${inline(l)}</p>`; i++;
+  }
+  if (listOpen) html += "</ul>";
+  if (images.length) html += `<div class="gallery-preview">${images.join("")}</div>`;
+  if (tpl === "posts") html += `<p style="color:var(--color-faint);font-size:var(--text-sm)">（发布后这里会自动列出文章）</p>`;
+  if (tpl === "whispers") html += `<p style="color:var(--color-faint);font-size:var(--text-sm)">（发布后这里会自动列出碎碎念）</p>`;
+  if ($("pagePreview")) $("pagePreview").innerHTML = html;
+}
+
+async function savePage() {
+  if (!S.curPage) { toast("先打开一个页面"); return; }
+  const changes = {
+    title: $("pageTitleInput").value.trim(),
+    titleEn: $("pageTitleEnInput").value.trim(),
+    description: $("pageDescInput").value.trim(),
+    template: ($("pageTemplateSelect") && $("pageTemplateSelect")._getValue && $("pageTemplateSelect")._getValue()) || "content",
+    category: ($("pageCategorySelect") && $("pageCategorySelect")._getValue && $("pageCategorySelect")._getValue()) || "",
+  };
+  if (!changes.title) { toast("请填写页面标题"); return; }
+  try {
+    await window.studio.pages.save(S.curPage, changes, $("pageMdInput").value);
+    S.pageDirty = false;
+    $("pageSaveState").textContent = "已保存";
+    toast("已保存（保真写回）");
+    await Promise.all([loadSitePages(), loadStatus()]);
+  } catch (e) { toast("保存失败：" + e.message, 5000); }
+}
+
+async function newPage() {
+  if (!S.config) { toast("请先在「设置」里选择博客仓库"); return; }
+  const fields = [
+    { label: "页面标题", type: "text", placeholder: "例如：友链", note: "必填，先起个名字" },
+    { label: "英文名（可选）", type: "text", placeholder: "例如：Links" },
+    { label: "页面类型", type: "select", options: Object.entries(TEMPLATE_LABELS).map(([value, label]) => ({ value, label })), value: "content",
+      note: "图文=自由正文；文章列表/碎碎念页=正文作开场白并自动列表；相册=正文里的图片排成网格" },
+    { label: "地址片段 slug", type: "text", placeholder: "例如：links", note: "只能用小写字母、数字、连字符；发布后不要改，等于页面网址" },
+    { label: "简介（可留空）", type: "textarea", rows: 2, placeholder: "一两句介绍这个页面" },
+  ];
+  const r = await uiForm("新建页面", fields, {
+    okText: "创建并打开",
+    hint: "建好后在左侧「菜单」里就能选到它。新页面会生成在 src/content/pages/。",
+  });
+  if (!r) return;
+  const title = (r[0] || "").trim();
+  const slug = (r[3] || "").trim();
+  if (!title) { toast("请填写页面标题"); return; }
+  if (!slug) { toast("请填写地址片段 slug"); return; }
+  try {
+    const rel = await window.studio.pages.create({
+      title, titleEn: (r[1] || "").trim(), template: r[2] || "content", slug, description: (r[4] || "").trim(),
+    });
+    await Promise.all([loadSitePages(), loadStatus()]);
+    await openPage(rel);
+    toast("已新建页面，可继续编辑并加入菜单");
+  } catch (e) { toast("新建失败：" + e.message, 5000); }
+}
+
+async function deletePage() {
+  if (!S.curPage) { toast("先打开要删除的页面"); return; }
+  const ok = await uiConfirm("删除页面", `把「${$("pageTitleInput").value || S.curPage}」移到系统回收站？\n（可从回收站恢复；若已加入菜单，菜单链接会变成 404，记得一并删除）`, { danger: true });
+  if (!ok) return;
+  try {
+    await window.studio.pages.delete(S.curPage);
+    clearPageEditor();
+    await Promise.all([loadSitePages(), loadStatus()]);
+    toast("已移入回收站");
+  } catch (e) { toast("删除失败：" + e.message, 5000); }
+}
+
+/* ---- 站点信息 ---- */
+async function loadSiteInfo() {
+  try {
+    S.siteInfo = await window.studio.config.info();
+    fillSiteInfoForm();
+  } catch (e) { /* 站点信息读取失败不阻塞其它入口 */ }
+}
+
+function fillSiteInfoForm() {
+  const i = S.siteInfo || {};
+  if ($("siteNameInput")) $("siteNameInput").value = i.name || "";
+  if ($("siteNameEnInput")) $("siteNameEnInput").value = i.nameEn || "";
+  if ($("siteDescInput")) $("siteDescInput").value = i.description || "";
+  if ($("siteAuthorInput")) $("siteAuthorInput").value = i.author || "";
+  if ($("siteStartYearInput")) $("siteStartYearInput").value = i.startYear || "";
+  if ($("siteBioInput")) $("siteBioInput").value = i.bio || "";
+  if ($("siteLinesInput")) $("siteLinesInput").value = (i.lines || []).join("\n");
+  if ($("siteCopyrightInput")) $("siteCopyrightInput").value = i.copyright || "";
+  if ($("siteIcpInput")) $("siteIcpInput").value = i.icp || "";
+}
+
+async function saveSiteInfo() {
+  try {
+    await window.studio.config.writeInfo({
+      name: $("siteNameInput").value.trim(),
+      nameEn: $("siteNameEnInput").value.trim(),
+      description: $("siteDescInput").value.trim(),
+      author: $("siteAuthorInput").value.trim(),
+      startYear: Number($("siteStartYearInput").value.trim()) || new Date().getFullYear(),
+      bio: $("siteBioInput").value.trim(),
+      lines: $("siteLinesInput").value.split(/\r?\n/).map((s) => s.trim()).filter(Boolean),
+      copyright: $("siteCopyrightInput").value.trim(),
+      icp: $("siteIcpInput").value.trim(),
+    });
+    S.siteInfo = await window.studio.config.info();
+    toast("站点信息已写回（保真），发布后生效");
+    await loadStatus();
+  } catch (e) { toast("保存失败：" + e.message, 5000); }
+}
+
 /* ---- 菜单（增删改排序，读取 site.nav） ---- */
 /** 站点页面选项：只列真实存在的页面；当前链接若不在列表里也保留，避免编辑时被改掉 */
 function pageOptions(current) {
@@ -630,6 +845,18 @@ async function doPublish() {
 }
 
 /* ---- 更新（真实 IPC） ---- */
+/** 检查更新的即时反馈：按钮旁状态文字 + 按钮 loading，杜绝"点了没反应" */
+function setCheckStatus(text, busy) {
+  const el = $("checkStatus");
+  if (el) el.textContent = text;
+  const btn = $("btnCheckUpdate");
+  if (btn) {
+    btn.disabled = !!busy;
+    btn.classList.toggle("is-busy", !!busy);
+    btn.textContent = busy ? "检查中…" : "检查更新";
+  }
+}
+
 function applyUpdateState(st) {
   const banner = $("updateBanner");
   if (!banner) return;
@@ -643,9 +870,11 @@ function applyUpdateState(st) {
       $("btnUpdateNow").textContent = "立即更新";
       $("btnUpdateNow").disabled = false;
       banner.classList.add("on");
+      setCheckStatus(`发现新版本 ${st.version || ""}`, false);
       break;
     case "checking":
       $("updateStep").textContent = "正在检查更新…";
+      setCheckStatus("正在检查更新…", true);
       break;
     case "downloading":
       banner.classList.add("on");
@@ -660,20 +889,27 @@ function applyUpdateState(st) {
       break;
     case "idle":
       banner.classList.remove("on");
+      setCheckStatus("已是最新版本", false);
       break;
     case "error":
       // 静默降级：只提示，不阻塞
+      setCheckStatus("检查失败（不影响使用）", false);
       toast("检查更新失败（不影响使用）：" + st.message, 5000);
       break;
   }
 }
 
 async function checkUpdate() {
+  if ($("btnCheckUpdate") && $("btnCheckUpdate").disabled) return; // 防重复点击
+  setCheckStatus("正在检查更新…", true);
   try {
     const st = await window.studio.update.check();
     applyUpdateState(st);
     if (st.status === "idle") toast("已是最新版本");
-  } catch (e) { toast("检查更新失败：" + e.message, 5000); }
+  } catch (e) {
+    setCheckStatus("检查失败", false);
+    toast("检查更新失败：" + e.message, 5000);
+  }
 }
 
 async function laterUpdate() {
@@ -694,9 +930,11 @@ function bind() {
     const v = btn.dataset.view;
     document.querySelectorAll(".view").forEach((x) => x.classList.remove("active"));
     $("view-" + v).classList.add("active");
-    const names = { posts: "文章", whispers: "碎碎念", categories: "分类", menu: "菜单", publish: "发布", settings: "设置" };
+    const names = { posts: "文章", whispers: "碎碎念", categories: "分类", pages: "页面", site: "站点信息", menu: "菜单", publish: "发布", settings: "设置" };
     $("crumb").innerHTML = `后台管理 / <b>${names[v]}</b>`;
     if (v === "publish") loadStatus();
+    if (v === "pages") { fillPageSelects(); if (S.curPage) renderPagePreview(); }
+    if (v === "site") fillSiteInfoForm();
   });
 
   // 语言下拉必须绑定后才会有 _setValue / _getValue；博客 schema 仅允许 zh / en
@@ -757,6 +995,30 @@ function bind() {
       await Promise.all([loadWhispers(), loadStatus()]);
     } catch (err) { toast("删除失败：" + err.message, 5000); }
   });
+
+  // 页面管理
+  $("btnNewPage").onclick = newPage;
+  $("btnSavePage").onclick = savePage;
+  $("btnDeletePage").onclick = deletePage;
+  $("pageList").addEventListener("click", (e) => {
+    const card = e.target.closest(".post-card[data-page]");
+    if (card) openPage(card.dataset.page);
+  });
+  ["pageTitleInput", "pageTitleEnInput", "pageDescInput", "pageMdInput"].forEach((id) => {
+    $(id).addEventListener("input", () => { markPageDirty(); if (id === "pageMdInput" || id === "pageTitleInput") renderPagePreview(); });
+  });
+  $("pageModeTabs").addEventListener("click", (e) => {
+    const b = e.target.closest("button");
+    if (!b) return;
+    document.querySelectorAll("#pageModeTabs button").forEach((x) => x.classList.remove("on"));
+    b.classList.add("on");
+    const mode = b.dataset.mode;
+    $("pageEditPane").style.display = mode === "preview" ? "none" : "flex";
+    $("pagePreviewPane").style.display = mode === "edit" ? "none" : "flex";
+  });
+
+  // 站点信息
+  $("btnSaveSite").onclick = saveSiteInfo;
 
   $("btnAddMenu").onclick = async () => {
     if (!S.config) { toast("请先在「设置」里选择博客仓库"); return; }

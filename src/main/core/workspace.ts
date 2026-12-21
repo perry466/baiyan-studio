@@ -10,6 +10,7 @@ export interface Workspace {
   configPath: string;
   postsDir: string;
   whispersDir: string;
+  pagesDir: string;
 }
 
 export function resolveWorkspace(root: string): Workspace {
@@ -19,6 +20,7 @@ export function resolveWorkspace(root: string): Workspace {
     configPath: path.join(abs, "src", "site.config.ts"),
     postsDir: path.join(abs, "src", "content", "posts"),
     whispersDir: path.join(abs, "src", "content", "whispers"),
+    pagesDir: path.join(abs, "src", "content", "pages"),
   };
 }
 

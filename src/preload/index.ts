@@ -39,6 +39,8 @@ const api = {
     writeCategories: (cats: any[]) => call<any>("config:writeCategories", cats),
     reload: () => call<any>("config:reload"),
     pages: () => call<any[]>("config:pages"),
+    info: () => call<any>("config:info"),
+    writeInfo: (info: any) => call<any>("config:writeInfo", info),
   },
 
   posts: {
@@ -55,6 +57,15 @@ const api = {
     list: () => call<any[]>("whispers:list"),
     create: (text: string, draft: boolean) => call<any>("whispers:create", text, draft),
     delete: (name: string) => call<any>("whispers:delete", name),
+  },
+
+  pages: {
+    list: () => call<any[]>("pages:list"),
+    read: (rel: string) => call<any>("pages:read", rel),
+    create: (input: any) => call<string>("pages:create", input),
+    save: (rel: string, changes: Record<string, unknown>, body?: string) =>
+      call<any>("pages:save", rel, changes, body),
+    delete: (rel: string) => call<any>("pages:delete", rel),
   },
 
   git: {

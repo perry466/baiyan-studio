@@ -163,3 +163,137 @@ export function writeCategories(text: string, categories: CategoryItem[]): strin
   if (!block) throw new Error("site.config.ts 里找不到 categories 数组");
   return replaceArray(text, "categories", serializeCategories(categories, indentOf(text, block.start), eol));
 }
+
+/* ------------------------------------------------------------------ *
+ * 站点基础信息：name / description / author / hero.bio / hero.lines 等。
+ * 同样是「只替换目标行的值」，注释、引号风格、字段顺序、其它字段原样保留。
+ * ------------------------------------------------------------------ */
+
+export interface SiteInfo {
+  name: string;
+  nameEn: string;
+  description: string;
+  author: string;
+  startYear: number;
+  bio: string;
+  lines: string[];
+  icp: string;
+  copyright: string;
+}
+
+/** 把值字面量拆成「值 + 行内注释」，尊重引号 */
+function splitScalarComment(raw: string): { value: string; comment: string } {
+  let quote: string | null = null;
+  for (let i = 0; i < raw.length; i++) {
+    const ch = raw[i];
+    if (quote) {
+      if (ch === quote && raw[i - 1] !== "\\") quote = null;
+      continue;
+    }
+    if (ch === '"' || ch === "'") { quote = ch; continue; }
+    if (ch === "#" && (i === 0 || /\s/.test(raw[i - 1]))) {
+      return { value: raw.slice(0, i).trimEnd(), comment: raw.slice(i) };
+    }
+  }
+  return { value: raw.trimEnd(), comment: "" };
+}
+
+/** 把值拆成「内容 + 尾随逗号」：site.config.ts 字段末尾普遍带逗号 */
+function splitTrailingComma(raw: string): { body: string; comma: string } {
+  const s = raw.trimEnd();
+  return s.endsWith(",") ? { body: s.slice(0, -1).trimEnd(), comma: "," } : { body: s, comma: "" };
+}
+
+/** 去掉值两端的引号（保持内部转义简单，够站点文案用） */
+function unquote(raw: string): string {
+  const { body } = splitTrailingComma(raw);
+  const s = body.trim();
+  if (s.length >= 2 && ((s[0] === '"' && s[s.length - 1] === '"') || (s[0] === "'" && s[s.length - 1] === "'"))) {
+    return s.slice(1, -1);
+  }
+  return s;
+}
+
+/** 读顶层或指定缩进的标量字段；返回 undefined 表示配置里没有这个键 */
+function readScalar(text: string, key: string, indent = "  "): string | undefined {
+  const re = new RegExp(`(?:^|\\n)${indent}${key}\\s*:\\s*([^\\r\\n]*)`);
+  const m = re.exec(text);
+  if (!m) return undefined;
+  return unquote(splitScalarComment(m[1]).value);
+}
+
+/** 从 `[...]` 块里取字符串字面量（忽略注释，只认双引号） */
+function readStringArray(block: string): string[] {
+  const out: string[] = [];
+  const re = /"((?:[^"\\]|\\.)*)"/g;
+  let m: RegExpExecArray | null;
+  while ((m = re.exec(block))) out.push(m[1].replace(/\\"/g, '"').replace(/\\\\/g, "\\"));
+  return out;
+}
+
+/** 读取站点基础信息；缺字段时给空值，不抛错 */
+export function readSiteInfo(text: string): SiteInfo {
+  const linesBlock = locateArray(text, "lines");
+  return {
+    name: readScalar(text, "name") ?? "",
+    nameEn: readScalar(text, "nameEn") ?? "",
+    description: readScalar(text, "description") ?? "",
+    author: readScalar(text, "author") ?? "",
+    startYear: Number(readScalar(text, "startYear") ?? 0) || 0,
+    bio: readScalar(text, "bio", "    ") ?? "",
+    lines: linesBlock ? readStringArray(text.slice(linesBlock.start, linesBlock.end + 1)) : [],
+    icp: readScalar(text, "icp") ?? "",
+    copyright: readScalar(text, "copyright") ?? "",
+  };
+}
+
+/** 只替换一个标量字段的值，保留缩进/键/引号风格/行内注释；字段不存在则原样返回 */
+function writeScalar(text: string, key: string, value: string | number, indent = "  "): string {
+  const re = new RegExp(`(^|\\n)(${indent}${key}\\s*:\\s*)([^\\r\\n]*)`);
+  const m = re.exec(text);
+  if (!m) return text;
+  const { value: oldVal, comment } = splitScalarComment(m[3]);
+  const { body: trimmed, comma } = splitTrailingComma(oldVal);
+  const quote = /^["']/.test(trimmed) ? trimmed[0] : '"';
+  let literal: string;
+  if (typeof value === "number") {
+    literal = String(value);
+  } else {
+    const escaped = String(value ?? "").replace(/\\/g, "\\\\").replace(/"/g, '\\"');
+    literal = `${quote}${escaped}${quote}`;
+  }
+  literal += comma;
+  const tail = comment ? (oldVal.trim() ? " " : "") + comment : "";
+  const matched = m[0];
+  const prefixLen = matched.length - m[3].length;
+  return text.slice(0, m.index) + matched.slice(0, prefixLen) + literal + tail + text.slice(m.index + matched.length);
+}
+
+/** 用新的基础信息覆盖对应字段；未提供的键不动。lines 数组块整体替换，保持缩进风格。 */
+export function writeSiteInfo(text: string, info: Partial<SiteInfo>): string {
+  const eol = text.includes("\r\n") ? "\r\n" : "\n";
+  let out = text;
+  const scalars: Array<[string, string | number | undefined, string]> = [
+    ["name", info.name, "  "],
+    ["nameEn", info.nameEn, "  "],
+    ["description", info.description, "  "],
+    ["author", info.author, "  "],
+    ["startYear", info.startYear, "  "],
+    ["icp", info.icp, "  "],
+    ["copyright", info.copyright, "  "],
+    ["bio", info.bio, "    "],
+  ];
+  for (const [key, value, indent] of scalars) {
+    if (value !== undefined) out = writeScalar(out, key, value, indent);
+  }
+  if (info.lines !== undefined) {
+    const block = locateArray(out, "lines");
+    if (block) {
+      const indent = indentOf(out, block.start);
+      const inner = info.lines.map((l) => `${indent}  ${JSON.stringify(l)},`).join(eol);
+      const serialized = `[${eol}${inner}${eol}${indent}]`;
+      out = out.slice(0, block.start) + serialized + out.slice(block.end + 1);
+    }
+  }
+  return out;
+}

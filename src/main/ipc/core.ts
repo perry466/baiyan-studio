@@ -12,10 +12,18 @@ import {
   type Workspace,
 } from "../core/workspace";
 import { readSettings, writeSettings, type Settings } from "../core/settings";
-import { readSiteConfig, writeNav, writeCategories, type NavItem, type CategoryItem } from "../core/siteconfig";
+import { readSiteConfig, writeNav, writeCategories, readSiteInfo, writeSiteInfo, type NavItem, type CategoryItem, type SiteInfo } from "../core/siteconfig";
 import { listPosts, readPost, savePost, createPost } from "../core/posts";
 import { listWhispers, createWhisper, resolveWhisperPath } from "../core/whispers";
 import { listSitePages } from "../core/pages";
+import {
+  listCustomPages,
+  readCustomPage,
+  createCustomPage,
+  saveCustomPage,
+  customPagePath,
+  type CreatePageInput,
+} from "../core/custompages";
 import { status, publish, runBuildCheck, countCategoryUsage } from "../core/gitops";
 
 let currentRoot: string | null = null;
@@ -95,6 +103,16 @@ export function registerCoreHandlers(dir: string) {
     const w = ws();
     return readSiteConfig(fs.readFileSync(w.configPath, "utf-8"));
   });
+  handle("config:info", () => {
+    const w = ws();
+    return readSiteInfo(fs.readFileSync(w.configPath, "utf-8"));
+  });
+  handle("config:writeInfo", (info: Partial<SiteInfo>) => {
+    const w = ws();
+    const text = fs.readFileSync(w.configPath, "utf-8");
+    fs.writeFileSync(w.configPath, writeSiteInfo(text, info), "utf-8");
+    return { ok: true };
+  });
   handle("config:categoryUsage", () => countCategoryUsage(ws()));
   handle("config:pages", () => listSitePages(ws()));
 
@@ -142,6 +160,22 @@ export function registerCoreHandlers(dir: string) {
     }
     fs.copyFileSync(src, target);
     return "/images/" + path.basename(target);
+  });
+
+  // 自定义页面（/p/{slug}/，四类模板）
+  handle("pages:list", () => listCustomPages(ws()));
+  handle("pages:read", (rel: string) => readCustomPage(ws(), rel));
+  handle("pages:create", (input: CreatePageInput) => createCustomPage(ws(), input));
+  handle("pages:save", (rel: string, changes: Record<string, unknown>, body?: string) => {
+    const w = ws();
+    saveCustomPage(w, rel, changes, body);
+    return { ok: true };
+  });
+  handle("pages:delete", async (rel: string) => {
+    const w = ws();
+    const abs = customPagePath(w, rel);
+    await shell.trashItem(abs); // 与文章/碎碎念一致：进系统回收站
+    return { ok: true };
   });
 
   // 碎碎念
