@@ -636,7 +636,7 @@ function renderPageForm(data) {
     body = `
       <div data-groups>${groups}</div>
       <button class="pf-add" data-group-add style="margin-bottom:var(--space-4)">＋ 添加分组</button>
-      <p class="pf-hint">照片用「添加照片」一次可多选；每张照片可写名字，前台显示在图片下方，点开可放大。</p>`;
+      <p class="pf-hint">照片用「添加照片」一次可多选，每张可写名字。前台按分组轮播展示：点中间大图放大，点两侧或下方缩略图切换。</p>`;
   } else if (type === "posts") {
     const cats = (S.config && S.config.categories) || [];
     const cur = data.category || "";
@@ -714,10 +714,20 @@ function renderPagePreview() {
       html += '<ul style="margin-top:var(--space-5);padding-left:1.2em">' + d.contacts.map((c) => `<li>${esc(c.label)}：${esc(c.value)}</li>`).join("") + "</ul>";
     }
   } else if (d.type === "gallery") {
-    (d.groups || []).forEach((g) => {
-      html += `<div class="gallery-preview-group"><h3>${esc(g.name || "未命名分组")}</h3>`;
-      if (g.photos && g.photos.length) {
-        html += '<div class="gallery-preview">' + g.photos.map((p) => `<figure><img src="${attr(assetUrl(p.src))}" alt="${attr(p.name)}"><figcaption>${esc(p.name)}</figcaption></figure>`).join("") + "</div>";
+    const groups = d.groups || [];
+    if (!groups.length) html += '<p style="color:var(--color-faint)">还没有分组，点左边「添加分组」开始。</p>';
+    groups.forEach((g) => {
+      const photos = g.photos || [];
+      html += `<div class="gallery-preview-group"><div class="gallery-preview-head"><h3>${esc(g.name || "未命名分组")}</h3>${photos.length > 1 ? `<span class="gallery-preview-count" data-preview-count>1 / ${photos.length}</span>` : ""}</div>`;
+      if (photos.length) {
+        const slides = photos.map((p, i) => {
+          const d0 = Math.min(2, i);
+          return `<figure class="gp-slide" data-preview-slide style="--o:${i === 0 ? 0 : d0};--d:${d0}"><div class="gp-card"><img src="${attr(assetUrl(p.src))}" alt="${attr(p.name)}" loading="lazy" draggable="false">${p.name ? `<figcaption>${esc(p.name)}</figcaption>` : ""}</div></figure>`;
+        }).join("");
+        const dots = photos.length > 1
+          ? '<div class="gp-dots">' + photos.map((p, i) => `<button type="button" class="gp-dot${i === 0 ? " is-active" : ""}" data-preview-dot aria-label="第 ${i + 1} 张"><img src="${attr(assetUrl(p.src))}" alt="" draggable="false"></button>`).join("") + "</div>"
+          : "";
+        html += `<div class="gp-carousel" data-preview-carousel><div class="gp-track" data-preview-track>${slides}</div>${dots}</div>`;
       } else html += '<p style="color:var(--color-faint)">还没有照片</p>';
       html += "</div>";
     });
@@ -727,6 +737,53 @@ function renderPagePreview() {
     html += paras(d.body);
   }
   el.innerHTML = html;
+  bindPreviewCarousels(el);
+}
+
+/** 预览里的相册轮播：与前台一致，滚动到哪张哪张居中放大，可点缩略图/两侧图切换 */
+function bindPreviewCarousels(scope) {
+  scope.querySelectorAll("[data-preview-carousel]").forEach((wrap) => {
+    const track = wrap.querySelector("[data-preview-track]");
+    const slides = Array.from(wrap.querySelectorAll("[data-preview-slide]"));
+    if (!track || !slides.length) return;
+    const dots = Array.from(wrap.querySelectorAll("[data-preview-dot]"));
+    const group = wrap.closest(".gallery-preview-group");
+    const count = group ? group.querySelector("[data-preview-count]") : null;
+    let index = 0;
+    let raf = 0;
+    const update = () => {
+      raf = 0;
+      const center = track.scrollLeft + track.clientWidth / 2;
+      const width = slides[0].offsetWidth || 1;
+      let nearest = 0;
+      let best = Number.POSITIVE_INFINITY;
+      slides.forEach((el, i) => {
+        const dist = el.offsetLeft + el.offsetWidth / 2 - center;
+        el.style.setProperty("--o", (dist / width).toFixed(3));
+        el.style.setProperty("--d", Math.min(2, Math.abs(dist / width)).toFixed(3));
+        if (Math.abs(dist) < best) { best = Math.abs(dist); nearest = i; }
+      });
+      if (nearest !== index) {
+        index = nearest;
+        dots.forEach((dot, i) => dot.classList.toggle("is-active", i === index));
+        if (count) count.textContent = `${index + 1} / ${slides.length}`;
+      }
+    };
+    const goTo = (target) => {
+      const i = ((target % slides.length) + slides.length) % slides.length;
+      const el = slides[i];
+      track.scrollTo({ left: el.offsetLeft + el.offsetWidth / 2 - track.clientWidth / 2, behavior: "smooth" });
+    };
+    track.addEventListener("scroll", () => { if (!raf) raf = requestAnimationFrame(update); }, { passive: true });
+    dots.forEach((dot, i) => dot.addEventListener("click", () => goTo(i)));
+    track.addEventListener("click", (e) => {
+      const slide = e.target.closest("[data-preview-slide]");
+      if (!slide) return;
+      const i = slides.indexOf(slide);
+      if (i !== index) goTo(i);
+    });
+    update();
+  });
 }
 
 async function openPage(rel) {
@@ -859,7 +916,7 @@ async function newPage() {
   const fields = [
     { label: "页面名字", type: "text", placeholder: "例如：友链 / 我的相册 / 关于我", note: "就是菜单里显示的名字，不用填技术字段" },
     { label: "页面类型", type: "select", options: typeOpts, value: "about",
-      note: "关于=个人名片；相册=照片分组；图文页=文字内容；文章列表=自动列文章" },
+      note: "关于=个人名片；相册=照片分组轮播；图文页=文字内容；文章列表=自动列文章" },
     { label: "网址片段", type: "text", placeholder: "例如：links", note: "只用小写字母、数字、连字符；发布后不要改，等于页面网址" },
   ];
   const r = await uiForm("新建页面", fields, {
@@ -1137,7 +1194,7 @@ function bind() {
     const names = { posts: "文章", whispers: "碎碎念", categories: "分类", pages: "页面", site: "站点信息", menu: "菜单", publish: "发布", settings: "设置" };
     $("crumb").innerHTML = `后台管理 / <b>${names[v]}</b>`;
     if (v === "publish") loadStatus();
-    if (v === "pages") { fillPageSelects(); if (S.curPage) renderPagePreview(); }
+    if (v === "pages") { if (S.curPage) renderPagePreview(); }
     if (v === "site") fillSiteInfoForm();
   });
 
