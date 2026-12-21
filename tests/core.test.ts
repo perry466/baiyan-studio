@@ -432,6 +432,10 @@ test("自定义页面: 四种类型新建、列表、读取、路径越界", () 
       const data = JSON.parse(fs.readFileSync(path.join(t.root, rel), "utf-8"));
       assert.equal(data.type, type);
       assert.equal(data.title, `页面-${type}`);
+      // 新建只给空骨架：不写占位简介/占位正文，避免占位句子被当成真实内容发布出去
+      assert.equal(data.description, "");
+      assert.equal(data.tagline, undefined);
+      assert.equal(data.body ?? "", "");
     }
     const pages = listCustomPages(t.ws);
     assert.equal(pages.length, 4);
@@ -466,14 +470,15 @@ test("自定义页面: 结构化保存、分类校验、草稿不进菜单选项
     saveCustomPage(t.ws, rel, {
       type: "about",
       title: "关于我",
+      description: "一段自述",
       name: "示例作者",
-      tagline: "一句话",
       body: "第一段。\n\n第二段。",
       avatar: "/images/me.webp",
       contacts: [{ label: "邮箱", value: "hello@example.com" }],
     });
     let data = readCustomPage(t.ws, rel).data;
     assert.equal(data.name, "示例作者");
+    assert.equal(data.description, "一段自述");
     assert.equal(data.body, "第一段。\n\n第二段。");
     assert.equal(data.avatar, "/images/me.webp");
     assert.equal(data.contacts![0].label, "邮箱");

@@ -555,6 +555,23 @@ function markPageDirty() {
 /** 转义属性值（单引号也转，防止注入） */
 function attr(s) { return escapeHtml(String(s ?? "")).replace(/"/g, "&quot;"); }
 
+/**
+ * 站点图片路径（/images/x.png）在后台预览里要变成本机可读的 file:// 地址才能显示，
+ * 否则 Electron 的 file:// 页面会把 /images 解析到磁盘根目录，全部破图。
+ * 只用于渲染显示，保存进 JSON 的仍是 /images/x.png 原路径。
+ */
+function assetUrl(src) {
+  const s = String(src || "");
+  if (!s) return "";
+  if (/^(https?:|data:|file:)/i.test(s)) return s;
+  if (!S.root) return s;
+  const root = String(S.root).replace(/\\/g, "/").replace(/\/+$/, "");
+  const rel = s.startsWith("/") ? s : "/" + s;
+  let url = "file:///" + root.replace(/^\/+/, "") + "/public" + rel;
+  try { url = encodeURI(url); } catch { /* 保持原样 */ }
+  return url;
+}
+
 /** 生成一段带 data-pf 标记的字段 HTML；读回时由 collectPageForm 统一收集 */
 function pfField(label, inner, hint) {
   return `<div class="field"><label>${escapeHtml(label)}</label>${inner}${hint ? `<p class="pf-hint">${escapeHtml(hint)}</p>` : ""}</div>`;
@@ -568,7 +585,7 @@ function renderPageForm(data) {
   const common = [
     pfField("页面标题", `<input data-pf="title" value="${attr(data.title)}" placeholder="菜单里显示的名字">`),
     pfField("英文名（可选）", `<input data-pf="titleEn" value="${attr(data.titleEn || "")}" placeholder="例如：About">`),
-    pfField("一句话简介（可选）", `<input data-pf="description" value="${attr(data.description || "")}" placeholder="一两句介绍这个页面">`),
+    pfField("页面简介（可选）", `<input data-pf="description" value="${attr(data.description || data.tagline || "")}" placeholder="显示在标题下方，可留空">`),
   ].join("");
 
   let body = "";
@@ -584,7 +601,7 @@ function renderPageForm(data) {
       <div class="pf-section">
         <div class="pf-section__head"><span class="pf-section__title">头像</span></div>
         <div class="pf-avatar">
-          ${avatar ? `<img src="${attr(avatar)}" alt="头像">` : '<div class="pf-photo__thumb">无头像</div>'}
+          ${avatar ? `<img src="${attr(assetUrl(avatar))}" alt="头像">` : '<div class="pf-photo__thumb">无头像</div>'}
           <div>
             <button class="btn" data-pick-avatar style="font-size:var(--text-xs)">${avatar ? "更换头像" : "选择头像"}</button>
             ${avatar ? '<button class="btn btn--ghost" data-clear-avatar style="font-size:var(--text-xs)">移除</button>' : ""}
@@ -592,7 +609,6 @@ function renderPageForm(data) {
         </div>
       </div>
       ${pfField("显示名", `<input data-pf="name" value="${attr(data.name || "")}" placeholder="不填就用页面标题">`)}
-      ${pfField("一句话介绍", `<input data-pf="tagline" value="${attr(data.tagline || "")}" placeholder="例如：写界面，也写工具">`)}
       ${pfField("自我介绍正文", `<textarea data-pf="body" rows="10" placeholder="段落之间空一行">${escapeHtml(data.body || "")}</textarea>`, "段落之间空一行，前台会分开显示；不用写 Markdown")}
       <div class="pf-section">
         <div class="pf-section__head"><span class="pf-section__title">联系方式</span><button class="pf-icon-btn" data-contact-add title="添加一项">＋</button></div>
@@ -603,7 +619,7 @@ function renderPageForm(data) {
     const groups = (data.groups || []).map((g, gi) => {
       const photos = (g.photos || []).map((p, pi) => `
         <div class="pf-photo" data-photo="${gi}-${pi}" data-src="${attr(p.src)}">
-          ${p.src ? `<img src="${attr(p.src)}" alt="">` : '<div class="pf-photo__thumb">无图</div>'}
+          ${p.src ? `<img src="${attr(assetUrl(p.src))}" alt="">` : '<div class="pf-photo__thumb">无图</div>'}
           <input data-p-name value="${attr(p.name)}" placeholder="照片名字">
           <button class="pf-icon-btn" data-photo-del title="删除这张">×</button>
         </div>`).join("");
@@ -618,7 +634,6 @@ function renderPageForm(data) {
         </div>`;
     }).join("");
     body = `
-      ${pfField("一句话简介（可选）", `<input data-pf="tagline" value="${attr(data.tagline || "")}" placeholder="相册的说明">`)}
       <div data-groups>${groups}</div>
       <button class="pf-add" data-group-add style="margin-bottom:var(--space-4)">＋ 添加分组</button>
       <p class="pf-hint">照片用「添加照片」一次可多选；每张照片可写名字，前台显示在图片下方，点开可放大。</p>`;
@@ -627,7 +642,6 @@ function renderPageForm(data) {
     const cur = data.category || "";
     const opts = [{ value: "", label: "全部文章" }, ...cats.map((c) => ({ value: c.slug, label: `${c.label} · ${c.slug}` }))];
     body = `
-      ${pfField("一句话简介（可选）", `<input data-pf="tagline" value="${attr(data.tagline || "")}" placeholder="列表页的开场白">`)}
       ${pfField("只列哪个分类的文章",
         `<div class="select" id="pageCategorySelect"><div class="select__trigger"><span class="select__value placeholder"></span><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="m6 9 6 6 6-6"/></svg></div><div class="select__menu"></div></div>`,
         "留空则列出全部文章")}`;
@@ -660,7 +674,6 @@ function collectPageForm() {
   };
   if (type === "about") {
     data.name = val('[data-pf="name"]');
-    data.tagline = val('[data-pf="tagline"]');
     data.body = q('[data-pf="body"]') ? q('[data-pf="body"]').value : "";
     data.avatar = S.curPageData ? S.curPageData.avatar : "";
     data.contacts = qa("[data-contact-row]").map((row) => ({
@@ -668,7 +681,6 @@ function collectPageForm() {
       value: row.querySelector("[data-c-value]").value.trim(),
     })).filter((c) => c.label || c.value);
   } else if (type === "gallery") {
-    data.tagline = val('[data-pf="tagline"]');
     data.groups = qa("[data-group]").map((giEl) => ({
       name: giEl.querySelector("[data-g-name]").value.trim(),
       photos: Array.from(giEl.querySelectorAll("[data-photo]")).map((pEl) => ({
@@ -677,7 +689,6 @@ function collectPageForm() {
       })),
     }));
   } else if (type === "posts") {
-    data.tagline = val('[data-pf="tagline"]');
     data.category = $("pageCategorySelect") && $("pageCategorySelect")._getValue ? $("pageCategorySelect")._getValue() : "";
   } else {
     data.body = q('[data-pf="body"]') ? q('[data-pf="body"]').value : "";
@@ -697,22 +708,20 @@ function renderPagePreview() {
   if (d.description) html += `<p style="color:var(--color-text-soft)">${esc(d.description)}</p>`;
 
   if (d.type === "about") {
-    const avatar = S.curPageData && S.curPageData.avatar ? `<img src="${attr(S.curPageData.avatar)}" alt="">` : "";
-    html += `<div class="about-preview">${avatar}<div><div class="about-preview__tagline">${esc(d.tagline)}</div>${paras(d.body)}</div></div>`;
+    const avatar = S.curPageData && S.curPageData.avatar ? `<img src="${attr(assetUrl(S.curPageData.avatar))}" alt="">` : "";
+    html += `<div class="about-preview">${avatar}<div>${paras(d.body)}</div></div>`;
     if (d.contacts && d.contacts.length) {
       html += '<ul style="margin-top:var(--space-5);padding-left:1.2em">' + d.contacts.map((c) => `<li>${esc(c.label)}：${esc(c.value)}</li>`).join("") + "</ul>";
     }
   } else if (d.type === "gallery") {
-    if (d.tagline) html += `<p>${esc(d.tagline)}</p>`;
     (d.groups || []).forEach((g) => {
       html += `<div class="gallery-preview-group"><h3>${esc(g.name || "未命名分组")}</h3>`;
       if (g.photos && g.photos.length) {
-        html += '<div class="gallery-preview">' + g.photos.map((p) => `<figure><img src="${attr(p.src)}" alt="${attr(p.name)}"><figcaption>${esc(p.name)}</figcaption></figure>`).join("") + "</div>";
+        html += '<div class="gallery-preview">' + g.photos.map((p) => `<figure><img src="${attr(assetUrl(p.src))}" alt="${attr(p.name)}"><figcaption>${esc(p.name)}</figcaption></figure>`).join("") + "</div>";
       } else html += '<p style="color:var(--color-faint)">还没有照片</p>';
       html += "</div>";
     });
   } else if (d.type === "posts") {
-    if (d.tagline) html += `<p>${esc(d.tagline)}</p>`;
     html += `<p style="color:var(--color-faint)">（发布后这里会自动列出${d.category ? "「" + esc(d.category) + "」分类的" : ""}文章）</p>`;
   } else {
     html += paras(d.body);

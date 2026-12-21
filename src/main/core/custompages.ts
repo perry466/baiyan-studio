@@ -40,7 +40,6 @@ export interface PageData {
   draft?: boolean;
   avatar?: string;
   name?: string;
-  tagline?: string;
   body?: string;
   contacts?: Contact[];
   groups?: PhotoGroup[];
@@ -144,18 +143,22 @@ export function readCustomPage(ws: Workspace, relPath: string): PageDetail {
   return { path: relPath, data, type: data.type, href: summary.href };
 }
 
-/** 各类型的初始内容（不含真实个人信息，发布前替换） */
+/**
+ * 各类型的初始内容：只建空骨架，不写占位文案。
+ * 以前的占位句子（"这是一个新页面……"）会被当成真实内容显示到前台，所以全部留空，
+ * 引导文字只放在后台表单的 placeholder 里。
+ */
 function initialData(type: PageType, title: string, titleEn: string, description: string): PageData {
   const base: PageData = { type, title, titleEn, description, draft: false };
   switch (type) {
     case "about":
-      return { ...base, name: "示例作者", tagline: "一句话介绍自己", body: "在这里写自我介绍。\n\n段落之间空一行。", contacts: [] };
+      return { ...base, avatar: "", name: "", body: "", contacts: [] };
     case "gallery":
-      return { ...base, groups: [{ name: "第一组", photos: [] }] };
+      return { ...base, groups: [{ name: "", photos: [] }] };
     case "text":
-      return { ...base, body: "在这里写正文。\n\n段落之间空一行。" };
+      return { ...base, body: "" };
     case "posts":
-      return { ...base, tagline: "下面列出文章。", category: "" };
+      return { ...base, category: "" };
   }
 }
 
@@ -176,7 +179,8 @@ export function createCustomPage(ws: Workspace, input: CreatePageInput): string 
 
   const title = (input.title || "").trim().slice(0, 60) || slug;
   const titleEn = (input.titleEn || "").trim() || title;
-  const description = (input.description || "").trim() || "这是一个新页面，简介尚未填写，请在后台补充。";
+  // 简介没填就留空，前台不显示标题下方那行；不要再写占位句子
+  const description = (input.description || "").trim();
   const data = initialData(type, title, titleEn, description);
 
   fs.writeFileSync(abs, JSON.stringify(data, null, 2) + "\n", "utf-8");
