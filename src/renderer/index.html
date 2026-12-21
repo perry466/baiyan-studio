@@ -180,6 +180,31 @@ svg{display:block}
 .gallery-preview img{width:100%;aspect-ratio:4/3;object-fit:cover;border-radius:var(--radius-md);display:block}
 .gallery-preview figcaption{font-size:var(--text-xs);color:var(--color-faint);margin-top:4px}
 
+/* ============ 页面类型表单 ============ */
+.pf-section{border:1px solid var(--color-border);border-radius:var(--radius-md);padding:var(--space-4);margin-bottom:var(--space-4);background:var(--color-surface)}
+.pf-section__head{display:flex;align-items:center;gap:8px;margin-bottom:var(--space-3)}
+.pf-section__title{font-size:var(--text-sm);font-weight:600;flex:1}
+.pf-icon-btn{width:26px;height:26px;display:inline-flex;align-items:center;justify-content:center;border:1px solid var(--color-border);border-radius:var(--radius-sm);background:var(--color-bg-elevated);color:var(--color-text-soft);cursor:pointer;font-size:14px;line-height:1;padding:0}
+.pf-icon-btn:hover{border-color:var(--color-accent);color:var(--color-accent)}
+.pf-photo{display:flex;align-items:center;gap:10px;padding:8px;margin-bottom:8px;border:1px solid var(--color-border);border-radius:var(--radius-sm);background:var(--color-bg-elevated)}
+.pf-photo img{width:52px;height:52px;object-fit:cover;border-radius:var(--radius-sm);border:1px solid var(--color-border);flex-shrink:0;background:var(--color-surface)}
+.pf-photo__thumb{width:52px;height:52px;display:flex;align-items:center;justify-content:center;border-radius:var(--radius-sm);border:1px dashed var(--color-border-strong);color:var(--color-faint);font-size:11px;flex-shrink:0}
+.pf-photo input{flex:1;min-width:0}
+.pf-contact{display:flex;gap:8px;margin-bottom:8px;align-items:center}
+.pf-contact input:first-child{width:32%;flex:0 0 32%}
+.pf-contact input:last-child{flex:1;min-width:0}
+.pf-add{width:100%;border:1px dashed var(--color-border-strong);border-radius:var(--radius-sm);background:transparent;color:var(--color-text-soft);padding:8px;cursor:pointer;font-size:var(--text-xs)}
+.pf-add:hover{border-color:var(--color-accent);color:var(--color-accent)}
+.pf-hint{font-size:var(--text-xs);color:var(--color-faint);line-height:1.6;margin:4px 0 0}
+.pf-avatar{display:flex;align-items:center;gap:12px;margin-bottom:var(--space-4)}
+.pf-avatar img,.pf-avatar .pf-photo__thumb{width:64px;height:64px;border-radius:50%}
+.pf-avatar .pf-photo__thumb{border-radius:50%}
+.about-preview{display:flex;gap:var(--space-5);align-items:flex-start;margin-top:var(--space-5)}
+.about-preview img{width:72px;height:72px;border-radius:50%;object-fit:cover;border:1px solid var(--color-border);flex-shrink:0}
+.about-preview__tagline{color:var(--color-text-soft);font-size:1.05rem}
+.gallery-preview-group{margin-top:var(--space-5)}
+.gallery-preview-group h3{margin:0 0 var(--space-3)}
+
 /* ============ 碎碎念视图 ============ */
 .solo-view{overflow:auto;padding:var(--space-8) clamp(24px,6vw,72px)}
 .solo-inner{max-width:640px;margin:0 auto}
@@ -506,20 +531,9 @@ code{font-family:var(--font-mono);font-size:.92em;background:var(--color-code-bg
         </div>
         <div class="panes" id="pagePanes">
           <div class="pane" id="pageEditPane">
-            <div class="pane__head"><span>页面正文</span><span class="lang">Markdown</span></div>
-            <div class="editor-scroll">
-              <div class="field field--title"><label>标题</label><input id="pageTitleInput" value=""></div>
-              <div class="field-row">
-                <div class="field"><label>英文名</label><input id="pageTitleEnInput" placeholder="可选"></div>
-                <div class="field"><label>页面类型</label>
-                  <div class="select" id="pageTemplateSelect"><div class="select__trigger"><span class="select__value placeholder">请选择</span><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="m6 9 6 6 6-6"/></svg></div><div class="select__menu"></div></div>
-                </div>
-              </div>
-              <div class="field"><label>简介</label><textarea rows="2" id="pageDescInput" placeholder="一两句介绍这个页面"></textarea></div>
-              <div class="field"><label>文章分类（仅「文章列表」类型有效）</label>
-                <div class="select" id="pageCategorySelect"><div class="select__trigger"><span class="select__value placeholder">全部文章</span><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="m6 9 6 6 6-6"/></svg></div><div class="select__menu"></div></div>
-              </div>
-              <div class="field"><label>正文</label><textarea class="md-editor" id="pageMdInput" placeholder="选一个页面开始编辑…"></textarea></div>
+            <div class="pane__head"><span id="pageFormTitle">页面内容</span><span class="lang" id="pageTypeBadge">—</span></div>
+            <div class="editor-scroll" id="pageForm">
+              <div style="padding:24px;color:var(--color-faint);font-size:var(--text-sm)">从左侧选一个页面，或点「＋ 新建」</div>
             </div>
           </div>
           <div class="pane" id="pagePreviewPane">

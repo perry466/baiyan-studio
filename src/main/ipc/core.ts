@@ -23,6 +23,7 @@ import {
   saveCustomPage,
   customPagePath,
   type CreatePageInput,
+  type PageData,
 } from "../core/custompages";
 import { status, publish, runBuildCheck, countCategoryUsage } from "../core/gitops";
 
@@ -162,14 +163,38 @@ export function registerCoreHandlers(dir: string) {
     return "/images/" + path.basename(target);
   });
 
-  // 自定义页面（/p/{slug}/，四类模板）
+  // 自定义页面（/p/{slug}/，四种类型）
   handle("pages:list", () => listCustomPages(ws()));
   handle("pages:read", (rel: string) => readCustomPage(ws(), rel));
   handle("pages:create", (input: CreatePageInput) => createCustomPage(ws(), input));
-  handle("pages:save", (rel: string, changes: Record<string, unknown>, body?: string) => {
-    const w = ws();
-    saveCustomPage(w, rel, changes, body);
+  handle("pages:save", (rel: string, data: PageData) => {
+    saveCustomPage(ws(), rel, data);
     return { ok: true };
+  });
+  // 页面图片：多选，复制到 public/images，返回 /images/... 路径数组（相册一次加多张）
+  handle("pages:importImages", async () => {
+    const w = ws();
+    const r = await dialog.showOpenDialog({
+      properties: ["openFile", "multiSelections"],
+      title: "选择要加入页面的图片",
+      filters: [{ name: "图片", extensions: ["png", "jpg", "jpeg", "webp", "gif", "svg", "avif"] }],
+    });
+    if (r.canceled || !r.filePaths.length) return [];
+    const imagesDir = path.join(w.root, "public", "images");
+    fs.mkdirSync(imagesDir, { recursive: true });
+    const urls: string[] = [];
+    for (const src of r.filePaths) {
+      let name = path.basename(src).replace(/[^\w.\-]/g, "_");
+      let target = path.join(imagesDir, name);
+      let n = 1;
+      while (fs.existsSync(target)) {
+        const ext = path.extname(name);
+        target = path.join(imagesDir, `${path.basename(name, ext)}-${n++}${ext}`);
+      }
+      fs.copyFileSync(src, target);
+      urls.push("/images/" + path.basename(target));
+    }
+    return urls;
   });
   handle("pages:delete", async (rel: string) => {
     const w = ws();

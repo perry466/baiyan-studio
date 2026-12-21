@@ -423,63 +423,94 @@ test("站点页面: 扫描路由、动态段收敛、排除404、名字跟随nav
   }
 });
 
-test("自定义页面: 四类模板新建、列表、读取、路径越界", () => {
+test("自定义页面: 四种类型新建、列表、读取、路径越界", () => {
   const t = tmpWorkspace(REAL_STYLE_CONFIG);
   try {
-    // 四类模板都能建，且 front matter 合法
-    for (const template of ["content", "posts", "gallery", "whispers"] as const) {
-      const rel = createCustomPage(t.ws, { title: `页面-${template}`, template, slug: `page-${template}` });
-      assert.equal(rel, `src/content/pages/page-${template}.md`);
-      const text = fs.readFileSync(path.join(t.root, rel), "utf-8");
-      assert.ok(text.startsWith("---\n"));
-      assert.ok(text.includes(`template: "${template}"`));
-      assert.ok(text.includes('title: "页面-'));
+    for (const type of ["about", "gallery", "text", "posts"] as const) {
+      const rel = createCustomPage(t.ws, { title: `页面-${type}`, type, slug: `page-${type}` });
+      assert.equal(rel, `src/content/pages/page-${type}.json`);
+      const data = JSON.parse(fs.readFileSync(path.join(t.root, rel), "utf-8"));
+      assert.equal(data.type, type);
+      assert.equal(data.title, `页面-${type}`);
     }
     const pages = listCustomPages(t.ws);
     assert.equal(pages.length, 4);
-    assert.deepEqual(pages.map((p) => p.template), ["content", "gallery", "posts", "whispers"]);
-    const gallery = pages.find((p) => p.template === "gallery")!;
+    assert.deepEqual(pages.map((p) => p.type), ["about", "gallery", "posts", "text"]);
+    const gallery = pages.find((p) => p.type === "gallery")!;
     assert.equal(gallery.href, "/p/page-gallery/");
     const detail = readCustomPage(t.ws, gallery.path);
-    assert.equal(detail.template, "gallery");
-    assert.ok(detail.body.includes("example-1.webp"));
-    // posts 模板的分类必须是站点已有 slug，否则构建期 zod 会失败
-    assert.throws(
-      () => createCustomPage(t.ws, { title: "坏分类", template: "posts", slug: "bad", category: "不存在" }),
-      /分类/,
-    );
+    assert.equal(detail.type, "gallery");
+    assert.ok(Array.isArray(detail.data.groups));
     // 非法 slug / 重名 slug 拒绝
     assert.throws(
-      () => createCustomPage(t.ws, { title: "坏slug", template: "content", slug: "Bad_Slug" }),
-      /slug/,
+      () => createCustomPage(t.ws, { title: "坏slug", type: "text", slug: "Bad_Slug" }),
+      /slug|网址片段/,
     );
     assert.throws(
-      () => createCustomPage(t.ws, { title: "重名", template: "content", slug: "page-content" }),
+      () => createCustomPage(t.ws, { title: "重名", type: "text", slug: "page-text" }),
       /已存在/,
     );
     // 越界路径在触碰文件前就被拒绝
-    assert.throws(() => customPagePath(t.ws, "../../outside.md"), /越界/);
+    assert.throws(() => customPagePath(t.ws, "../../outside.json"), /越界/);
   } finally {
     t.cleanup();
   }
 });
 
-test("自定义页面: 保真保存 + 草稿 slug 不进菜单页面选项", () => {
+test("自定义页面: 结构化保存、分类校验、草稿不进菜单选项", () => {
   const t = tmpWorkspace(REAL_STYLE_CONFIG);
   try {
-    const rel = createCustomPage(t.ws, { title: "友链", template: "content", slug: "links", description: "我的朋友们的站点。" });
-    const textBefore = fs.readFileSync(path.join(t.root, rel), "utf-8");
-    // 打开即保存零字节差异
-    saveCustomPage(t.ws, rel, {}, textBefore.split("---\n")[2]);
-    assert.equal(fs.readFileSync(path.join(t.root, rel), "utf-8"), textBefore);
-    // 只改标题，简介/类型/正文不动
-    saveCustomPage(t.ws, rel, { title: "友情链接" });
-    const after = fs.readFileSync(path.join(t.root, rel), "utf-8");
-    assert.ok(after.includes('title: "友情链接"'));
-    assert.ok(after.includes('description: "我的朋友们的站点。"'));
-    // 菜单页面选项应包含这个自定义页，href = /p/links/
+    // 关于页：填名字/简介/联系方式，保存后 JSON 原样带回
+    const rel = createCustomPage(t.ws, { title: "关于我", type: "about", slug: "about" });
+    readCustomPage(t.ws, rel);
+    saveCustomPage(t.ws, rel, {
+      type: "about",
+      title: "关于我",
+      name: "示例作者",
+      tagline: "一句话",
+      body: "第一段。\n\n第二段。",
+      avatar: "/images/me.webp",
+      contacts: [{ label: "邮箱", value: "hello@example.com" }],
+    });
+    let data = readCustomPage(t.ws, rel).data;
+    assert.equal(data.name, "示例作者");
+    assert.equal(data.body, "第一段。\n\n第二段。");
+    assert.equal(data.avatar, "/images/me.webp");
+    assert.equal(data.contacts![0].label, "邮箱");
+    assert.equal(data.slug, "about"); // slug 由文件名决定，表单改不了
+
+    // 相册：分组 + 照片名字，保存后结构完整
+    const grel = createCustomPage(t.ws, { title: "相册", type: "gallery", slug: "photos" });
+    saveCustomPage(t.ws, grel, {
+      type: "gallery",
+      title: "相册",
+      groups: [
+        { name: "海边", photos: [{ name: "日落", src: "/images/a.webp" }] },
+        { name: "山间", photos: [] },
+      ],
+    });
+    const gdata = readCustomPage(t.ws, grel).data;
+    assert.equal(gdata.groups![0].photos[0].name, "日落");
+    assert.equal(gdata.groups![1].name, "山间");
+    // 缺图的照片要拒绝
+    assert.throws(
+      () => saveCustomPage(t.ws, grel, { type: "gallery", title: "相册", groups: [{ name: "坏组", photos: [{ name: "无图", src: "" }] }] }),
+      /缺少图片/,
+    );
+
+    // 文章列表：分类必须是站点已有的，否则构建期 zod 失败
+    const prel = createCustomPage(t.ws, { title: "文章", type: "posts", slug: "arts" });
+    assert.throws(
+      () => saveCustomPage(t.ws, prel, { type: "posts", title: "文章", category: "不存在" }),
+      /分类/,
+    );
+    saveCustomPage(t.ws, prel, { type: "posts", title: "文章", category: "tech" });
+
+    // 草稿不进菜单页面选项
+    saveCustomPage(t.ws, prel, { type: "posts", title: "文章", category: "tech", draft: true });
     const pages = listSitePages(t.ws);
-    assert.ok(pages.some((p) => p.href === "/p/links/" && p.label === "友情链接"));
+    assert.ok(pages.some((p) => p.href === "/p/about/" && p.label === "关于我"));
+    assert.ok(!pages.some((p) => p.href === "/p/arts/")); // 草稿被排除
   } finally {
     t.cleanup();
   }

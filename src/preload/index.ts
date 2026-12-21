@@ -63,9 +63,9 @@ const api = {
     list: () => call<any[]>("pages:list"),
     read: (rel: string) => call<any>("pages:read", rel),
     create: (input: any) => call<string>("pages:create", input),
-    save: (rel: string, changes: Record<string, unknown>, body?: string) =>
-      call<any>("pages:save", rel, changes, body),
+    save: (rel: string, data: any) => call<any>("pages:save", rel, data),
     delete: (rel: string) => call<any>("pages:delete", rel),
+    importImages: () => call<string[]>("pages:importImages"),
   },
 
   git: {

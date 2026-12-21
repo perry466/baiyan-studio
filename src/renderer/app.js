@@ -3,7 +3,7 @@ const $ = (id) => document.getElementById(id);
 const S = {
   root: null, posts: [], whispers: [], cur: null, dirty: false, config: null, pages: [],
   changes: [], settings: null, version: "", usage: {}, updateVersion: "",
-  sitePages: [], curPage: null, pageDirty: false, siteInfo: null,
+  sitePages: [], curPage: null, curPageData: null, pageDirty: false, siteInfo: null,
 };
 
 /** 侧栏计数：全部跟随真实数据，增删改后即时刷新（不再硬编码） */
@@ -518,19 +518,18 @@ async function deleteCategory(i) {
   await saveCategories();
 }
 
-/* ---- 自定义页面（/p/{slug}/，四类模板） ---- */
-const TEMPLATE_LABELS = {
-  content: "图文页面",
-  posts: "文章列表",
+/* ---- 自定义页面（/p/{slug}/，四种类型：关于 / 相册 / 图文 / 文章列表） ---- */
+const PAGE_TYPE_LABELS = {
+  about: "关于页",
   gallery: "相册",
-  whispers: "碎碎念页",
+  text: "图文页",
+  posts: "文章列表",
 };
 
 async function loadSitePages() {
   S.sitePages = await window.studio.pages.list();
   renderPageList();
   renderNavCounts();
-  // 菜单的页面选项依赖 config:pages（含自定义页），重新拉一次
   try { S.pages = await window.studio.config.pages(); } catch { /* 不影响页面管理 */ }
 }
 
@@ -540,28 +539,12 @@ function renderPageList() {
   el.innerHTML = S.sitePages.map((p) => `
     <button class="post-card ${S.curPage === p.path ? "active" : ""}" data-page="${escapeHtml(p.path)}">
       <div class="post-card__top">
-        <span class="cat-chip">${escapeHtml(TEMPLATE_LABELS[p.template] || p.template)}</span>
+        <span class="cat-chip">${escapeHtml(PAGE_TYPE_LABELS[p.type] || p.type || "页面")}</span>
         ${p.draft ? '<span style="font-size:10px;color:var(--color-amber)">草稿</span>' : ""}
       </div>
       <div class="post-card__title">${escapeHtml(p.title || p.slug)}</div>
       <div class="post-card__meta"><span>${escapeHtml(p.href)}</span></div>
-    </button>`).join("") || '<div style="padding:16px;color:var(--color-faint);font-size:var(--text-sm)">还没有页面，点「新建」开始</div>';
-}
-
-function fillPageSelects() {
-  if (!S.config) return;
-  const cats = S.config.categories || [];
-  const root = $("pageCategorySelect");
-  if (root) {
-    const opts = [{ value: "", label: "全部文章" }, ...cats.map((c) => ({ value: c.slug, label: `${c.label} · ${c.slug}` }))];
-    if (!root._bound) { bindSelect("pageCategorySelect", opts, "", () => markPageDirty()); root._bound = true; }
-    else { const cur = root._getValue() || ""; root._setOptions(opts, cats.some((c) => c.slug === cur) ? cur : ""); }
-  }
-  const tpl = $("pageTemplateSelect");
-  if (tpl && !tpl._bound) {
-    bindSelect("pageTemplateSelect", Object.entries(TEMPLATE_LABELS).map(([value, label]) => ({ value, label })), "content", () => markPageDirty());
-    tpl._bound = true;
-  }
+    </button>`).join("") || '<div style="padding:16px;color:var(--color-faint);font-size:var(--text-sm)">还没有页面，点「＋ 新建」开始</div>';
 }
 
 function markPageDirty() {
@@ -569,116 +552,328 @@ function markPageDirty() {
   $("pageSaveState").textContent = "未保存的改动";
 }
 
+/** 转义属性值（单引号也转，防止注入） */
+function attr(s) { return escapeHtml(String(s ?? "")).replace(/"/g, "&quot;"); }
+
+/** 生成一段带 data-pf 标记的字段 HTML；读回时由 collectPageForm 统一收集 */
+function pfField(label, inner, hint) {
+  return `<div class="field"><label>${escapeHtml(label)}</label>${inner}${hint ? `<p class="pf-hint">${escapeHtml(hint)}</p>` : ""}</div>`;
+}
+
+/** 按类型渲染表单。所有可编辑控件带 data-pf 属性，便于统一收集 */
+function renderPageForm(data) {
+  const type = data.type || "text";
+  const box = $("pageForm");
+  if (!box) return;
+  const common = [
+    pfField("页面标题", `<input data-pf="title" value="${attr(data.title)}" placeholder="菜单里显示的名字">`),
+    pfField("英文名（可选）", `<input data-pf="titleEn" value="${attr(data.titleEn || "")}" placeholder="例如：About">`),
+    pfField("一句话简介（可选）", `<input data-pf="description" value="${attr(data.description || "")}" placeholder="一两句介绍这个页面">`),
+  ].join("");
+
+  let body = "";
+  if (type === "about") {
+    const avatar = data.avatar || "";
+    const contacts = (data.contacts || []).map((c, i) => `
+      <div class="pf-contact" data-contact-row="${i}">
+        <input data-c-label value="${attr(c.label)}" placeholder="名称，如 邮箱">
+        <input data-c-value value="${attr(c.value)}" placeholder="内容，如 hello@example.com">
+        <button class="pf-icon-btn" data-contact-del title="删除">×</button>
+      </div>`).join("");
+    body = `
+      <div class="pf-section">
+        <div class="pf-section__head"><span class="pf-section__title">头像</span></div>
+        <div class="pf-avatar">
+          ${avatar ? `<img src="${attr(avatar)}" alt="头像">` : '<div class="pf-photo__thumb">无头像</div>'}
+          <div>
+            <button class="btn" data-pick-avatar style="font-size:var(--text-xs)">${avatar ? "更换头像" : "选择头像"}</button>
+            ${avatar ? '<button class="btn btn--ghost" data-clear-avatar style="font-size:var(--text-xs)">移除</button>' : ""}
+          </div>
+        </div>
+      </div>
+      ${pfField("显示名", `<input data-pf="name" value="${attr(data.name || "")}" placeholder="不填就用页面标题">`)}
+      ${pfField("一句话介绍", `<input data-pf="tagline" value="${attr(data.tagline || "")}" placeholder="例如：写界面，也写工具">`)}
+      ${pfField("自我介绍正文", `<textarea data-pf="body" rows="10" placeholder="段落之间空一行">${escapeHtml(data.body || "")}</textarea>`, "段落之间空一行，前台会分开显示；不用写 Markdown")}
+      <div class="pf-section">
+        <div class="pf-section__head"><span class="pf-section__title">联系方式</span><button class="pf-icon-btn" data-contact-add title="添加一项">＋</button></div>
+        <div data-contacts>${contacts}</div>
+        <button class="pf-add" data-contact-add>＋ 添加联系方式</button>
+      </div>`;
+  } else if (type === "gallery") {
+    const groups = (data.groups || []).map((g, gi) => {
+      const photos = (g.photos || []).map((p, pi) => `
+        <div class="pf-photo" data-photo="${gi}-${pi}" data-src="${attr(p.src)}">
+          ${p.src ? `<img src="${attr(p.src)}" alt="">` : '<div class="pf-photo__thumb">无图</div>'}
+          <input data-p-name value="${attr(p.name)}" placeholder="照片名字">
+          <button class="pf-icon-btn" data-photo-del title="删除这张">×</button>
+        </div>`).join("");
+      return `
+        <div class="pf-section" data-group="${gi}">
+          <div class="pf-section__head">
+            <input data-g-name value="${attr(g.name)}" placeholder="分组名，如 海边" style="flex:1;font-size:var(--text-sm);padding:6px 9px;background:var(--color-bg-elevated);border:1px solid var(--color-border);border-radius:var(--radius-sm);color:var(--color-text)">
+            <button class="pf-icon-btn" data-group-del title="删除这个分组">×</button>
+          </div>
+          <div data-photos>${photos}</div>
+          <button class="pf-add" data-photo-add>＋ 添加照片</button>
+        </div>`;
+    }).join("");
+    body = `
+      ${pfField("一句话简介（可选）", `<input data-pf="tagline" value="${attr(data.tagline || "")}" placeholder="相册的说明">`)}
+      <div data-groups>${groups}</div>
+      <button class="pf-add" data-group-add style="margin-bottom:var(--space-4)">＋ 添加分组</button>
+      <p class="pf-hint">照片用「添加照片」一次可多选；每张照片可写名字，前台显示在图片下方，点开可放大。</p>`;
+  } else if (type === "posts") {
+    const cats = (S.config && S.config.categories) || [];
+    const cur = data.category || "";
+    const opts = [{ value: "", label: "全部文章" }, ...cats.map((c) => ({ value: c.slug, label: `${c.label} · ${c.slug}` }))];
+    body = `
+      ${pfField("一句话简介（可选）", `<input data-pf="tagline" value="${attr(data.tagline || "")}" placeholder="列表页的开场白">`)}
+      ${pfField("只列哪个分类的文章",
+        `<div class="select" id="pageCategorySelect"><div class="select__trigger"><span class="select__value placeholder"></span><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="m6 9 6 6 6-6"/></svg></div><div class="select__menu"></div></div>`,
+        "留空则列出全部文章")}`;
+    // 延迟绑定下拉（元素刚插入 DOM）
+    setTimeout(() => {
+      if ($("pageCategorySelect")) bindSelect("pageCategorySelect", opts, cur, () => markPageDirty());
+    }, 0);
+  } else {
+    body = pfField("正文", `<textarea data-pf="body" rows="14" placeholder="在这里写正文">${escapeHtml(data.body || "")}</textarea>`, "段落之间空一行；不用写 Markdown");
+  }
+
+  box.innerHTML = common + body;
+  $("pageFormTitle").textContent = data.title || "页面内容";
+  $("pageTypeBadge").textContent = PAGE_TYPE_LABELS[type] || type;
+  $("pageHrefHint").textContent = `/p/${data.slug || (data.path || "").split("/").pop() || ""}/`;
+}
+
+/** 从表单收集数据（只读 data-pf / 分组内的控件） */
+function collectPageForm() {
+  const q = (s) => $("pageForm").querySelector(s);
+  const qa = (s) => Array.from($("pageForm").querySelectorAll(s));
+  const val = (s) => q(s) ? q(s).value.trim() : "";
+  const type = S.curPageData ? S.curPageData.type : "text";
+  const data = {
+    type,
+    title: val('[data-pf="title"]'),
+    titleEn: val('[data-pf="titleEn"]'),
+    description: val('[data-pf="description"]'),
+    slug: S.curPageData ? S.curPageData.slug : undefined,
+  };
+  if (type === "about") {
+    data.name = val('[data-pf="name"]');
+    data.tagline = val('[data-pf="tagline"]');
+    data.body = q('[data-pf="body"]') ? q('[data-pf="body"]').value : "";
+    data.avatar = S.curPageData ? S.curPageData.avatar : "";
+    data.contacts = qa("[data-contact-row]").map((row) => ({
+      label: row.querySelector("[data-c-label]").value.trim(),
+      value: row.querySelector("[data-c-value]").value.trim(),
+    })).filter((c) => c.label || c.value);
+  } else if (type === "gallery") {
+    data.tagline = val('[data-pf="tagline"]');
+    data.groups = qa("[data-group]").map((giEl) => ({
+      name: giEl.querySelector("[data-g-name]").value.trim(),
+      photos: Array.from(giEl.querySelectorAll("[data-photo]")).map((pEl) => ({
+        name: pEl.querySelector("[data-p-name]").value.trim(),
+        src: pEl.dataset.src || "",
+      })),
+    }));
+  } else if (type === "posts") {
+    data.tagline = val('[data-pf="tagline"]');
+    data.category = $("pageCategorySelect") && $("pageCategorySelect")._getValue ? $("pageCategorySelect")._getValue() : "";
+  } else {
+    data.body = q('[data-pf="body"]') ? q('[data-pf="body"]').value : "";
+  }
+  return data;
+}
+
+/** 按类型渲染预览 */
+function renderPagePreview() {
+  const el = $("pagePreview");
+  if (!el) return;
+  const d = S.curPageData ? collectPageForm() : null;
+  if (!d) { el.innerHTML = '<p style="color:var(--color-faint)">选一个页面看预览</p>'; return; }
+  const esc = (s) => escapeHtml(s || "");
+  const paras = (body) => (body || "").split(/\n\s*\n/).map((x) => x.trim()).filter(Boolean).map((p) => `<p>${esc(p)}</p>`).join("");
+  let html = `<h1>${esc(d.title)}</h1>`;
+  if (d.description) html += `<p style="color:var(--color-text-soft)">${esc(d.description)}</p>`;
+
+  if (d.type === "about") {
+    const avatar = S.curPageData && S.curPageData.avatar ? `<img src="${attr(S.curPageData.avatar)}" alt="">` : "";
+    html += `<div class="about-preview">${avatar}<div><div class="about-preview__tagline">${esc(d.tagline)}</div>${paras(d.body)}</div></div>`;
+    if (d.contacts && d.contacts.length) {
+      html += '<ul style="margin-top:var(--space-5);padding-left:1.2em">' + d.contacts.map((c) => `<li>${esc(c.label)}：${esc(c.value)}</li>`).join("") + "</ul>";
+    }
+  } else if (d.type === "gallery") {
+    if (d.tagline) html += `<p>${esc(d.tagline)}</p>`;
+    (d.groups || []).forEach((g) => {
+      html += `<div class="gallery-preview-group"><h3>${esc(g.name || "未命名分组")}</h3>`;
+      if (g.photos && g.photos.length) {
+        html += '<div class="gallery-preview">' + g.photos.map((p) => `<figure><img src="${attr(p.src)}" alt="${attr(p.name)}"><figcaption>${esc(p.name)}</figcaption></figure>`).join("") + "</div>";
+      } else html += '<p style="color:var(--color-faint)">还没有照片</p>';
+      html += "</div>";
+    });
+  } else if (d.type === "posts") {
+    if (d.tagline) html += `<p>${esc(d.tagline)}</p>`;
+    html += `<p style="color:var(--color-faint)">（发布后这里会自动列出${d.category ? "「" + esc(d.category) + "」分类的" : ""}文章）</p>`;
+  } else {
+    html += paras(d.body);
+  }
+  el.innerHTML = html;
+}
+
 async function openPage(rel) {
   try {
     const page = await window.studio.pages.read(rel);
-    S.curPage = rel; S.pageDirty = false;
-    $("pageTitleInput").value = page.fields.title || "";
-    $("pageTitleEnInput").value = page.fields.titleEn || "";
-    $("pageDescInput").value = page.fields.description || "";
-    $("pageMdInput").value = page.body || "";
-    if ($("pageTemplateSelect") && $("pageTemplateSelect")._setValue) $("pageTemplateSelect")._setValue(page.template || "content");
-    fillPageSelects();
-    if ($("pageCategorySelect") && $("pageCategorySelect")._setValue) $("pageCategorySelect")._setValue(page.fields.category || "");
-    $("pageHrefHint").textContent = page.href;
+    S.curPage = rel;
+    S.curPageData = page.data;
+    S.pageDirty = false;
     $("pageSaveState").textContent = "已载入 · " + rel.split("/").pop();
+    renderPageForm(page.data);
     renderPageList();
     renderPagePreview();
   } catch (e) { toast("打开页面失败：" + e.message, 5000); }
 }
 
 function clearPageEditor() {
-  S.curPage = null; S.pageDirty = false;
-  ["pageTitleInput", "pageTitleEnInput", "pageDescInput", "pageMdInput"].forEach((id) => { $(id).value = ""; });
+  S.curPage = null; S.curPageData = null; S.pageDirty = false;
+  $("pageForm").innerHTML = '<div style="padding:24px;color:var(--color-faint);font-size:var(--text-sm)">从左侧选一个页面，或点「＋ 新建」</div>';
+  $("pageFormTitle").textContent = "页面内容";
+  $("pageTypeBadge").textContent = "—";
   $("pageHrefHint").textContent = "/p/";
   $("pageSaveState").textContent = "未打开页面";
   renderPageList(); renderPagePreview();
 }
 
-function renderPagePreview() {
-  const src = $("pageMdInput")?.value || "";
-  const title = $("pageTitleInput")?.value || "";
-  const tpl = ($("pageTemplateSelect") && $("pageTemplateSelect")._getValue && $("pageTemplateSelect")._getValue()) || "content";
-  let html = `<h1>${escapeHtml(title)}</h1>`;
-  const inline = (s) => escapeHtml(s)
-    .replace(/`([^`]+)`/g, "<code>$1</code>")
-    .replace(/\*\*([^*]+)\*\*/g, "<b>$1</b>");
-  const lines = src.split("\n");
-  let i = 0, listOpen = false, images = [];
-  while (i < lines.length) {
-    const l = lines[i];
-    if (l.startsWith("```")) {
-      const code = []; let i2 = i + 1;
-      while (i2 < lines.length && !lines[i2].startsWith("```")) code.push(lines[i2++]);
-      html += `<pre><code>${escapeHtml(code.join("\n"))}</code></pre>`; i = i2 + 1; continue;
+/** 表单交互：头像、照片导入、联系方式、分组增删。用事件委托绑定一次 */
+function bindPageFormEvents() {
+  const box = $("pageForm");
+  if (!box || box._bound) return;
+  box._bound = true;
+
+  const sync = () => { markPageDirty(); renderPagePreview(); };
+  const refreshForm = (given) => {
+    const data = given || collectPageForm();
+    if (S.curPageData) data.avatar = S.curPageData.avatar;
+    S.curPageData = data;
+    renderPageForm(data);
+    renderPagePreview();
+    markPageDirty();
+  };
+
+  box.addEventListener("input", (e) => {
+    if (e.target.closest("[data-pf],[data-c-label],[data-c-value],[data-g-name],[data-p-name]")) sync();
+  });
+
+  box.addEventListener("click", async (e) => {
+    const t = e.target.closest("button");
+    if (!t) return;
+
+    if (t.hasAttribute("data-pick-avatar")) {
+      try {
+        const urls = await window.studio.pages.importImages();
+        if (urls && urls[0]) { S.curPageData.avatar = urls[0]; refreshForm(); }
+      } catch (err) { toast("选择头像失败：" + err.message, 5000); }
+      return;
     }
-    if (l.startsWith("## ")) { if (listOpen) { html += "</ul>"; listOpen = false; } html += `<h2>${inline(l.slice(3))}</h2>`; i++; continue; }
-    if (l.startsWith("> ")) { if (listOpen) { html += "</ul>"; listOpen = false; } html += `<blockquote>${inline(l.slice(2))}</blockquote>`; i++; continue; }
-    const img = /^!\[([^\]]*)\]\(([^)]+)\)$/.exec(l.trim());
-    if (img && tpl === "gallery") { images.push(`<figure><img src="${escapeHtml(img[2])}" alt="${escapeHtml(img[1])}"><figcaption>${escapeHtml(img[1])}</figcaption></figure>`); i++; continue; }
-    if (l.startsWith("- ")) { if (!listOpen) { html += "<ul>"; listOpen = true; } html += `<li>${inline(l.slice(2))}</li>`; i++; continue; }
-    if (!l.trim()) { if (listOpen) { html += "</ul>"; listOpen = false; } i++; continue; }
-    if (listOpen) { html += "</ul>"; listOpen = false; }
-    html += `<p>${inline(l)}</p>`; i++;
-  }
-  if (listOpen) html += "</ul>";
-  if (images.length) html += `<div class="gallery-preview">${images.join("")}</div>`;
-  if (tpl === "posts") html += `<p style="color:var(--color-faint);font-size:var(--text-sm)">（发布后这里会自动列出文章）</p>`;
-  if (tpl === "whispers") html += `<p style="color:var(--color-faint);font-size:var(--text-sm)">（发布后这里会自动列出碎碎念）</p>`;
-  if ($("pagePreview")) $("pagePreview").innerHTML = html;
+    if (t.hasAttribute("data-clear-avatar")) {
+      S.curPageData.avatar = ""; refreshForm(); return;
+    }
+    if (t.hasAttribute("data-contact-add")) {
+      const data = collectPageForm();
+      if (S.curPageData) data.avatar = S.curPageData.avatar;
+      data.contacts = data.contacts || [];
+      data.contacts.push({ label: "", value: "" });
+      refreshForm(data); return;
+    }
+    if (t.hasAttribute("data-contact-del")) {
+      const row = t.closest("[data-contact-row]");
+      const data = collectPageForm();
+      if (S.curPageData) data.avatar = S.curPageData.avatar;
+      data.contacts = data.contacts || [];
+      data.contacts.splice(Number(row.dataset.contactRow), 1);
+      refreshForm(data); return;
+    }
+    if (t.hasAttribute("data-group-add")) {
+      const data = collectPageForm();
+      if (S.curPageData) data.avatar = S.curPageData.avatar;
+      data.groups = data.groups || [];
+      data.groups.push({ name: "", photos: [] });
+      refreshForm(data); return;
+    }
+    if (t.hasAttribute("data-group-del")) {
+      const gi = Number(t.closest("[data-group]").dataset.group);
+      const data = collectPageForm();
+      if (S.curPageData) data.avatar = S.curPageData.avatar;
+      data.groups.splice(gi, 1);
+      refreshForm(data); return;
+    }
+    if (t.hasAttribute("data-photo-add")) {
+      const gi = Number(t.closest("[data-group]").dataset.group);
+      try {
+        const urls = await window.studio.pages.importImages();
+        if (!urls || !urls.length) return;
+        const data = collectPageForm();
+        data.groups = data.groups || [];
+        data.groups[gi] = data.groups[gi] || { name: "", photos: [] };
+        for (const src of urls) data.groups[gi].photos.push({ name: "", src });
+        refreshForm(data);
+      } catch (err) { toast("添加照片失败：" + err.message, 5000); }
+      return;
+    }
+    if (t.hasAttribute("data-photo-del")) {
+      const wrap = t.closest("[data-photo]");
+      const gi = Number(t.closest("[data-group]").dataset.group);
+      const pi = Number(wrap.dataset.photo.split("-")[1]);
+      const data = collectPageForm();
+      data.groups[gi].photos.splice(pi, 1);
+      refreshForm(data); return;
+    }
+  });
 }
 
 async function savePage() {
   if (!S.curPage) { toast("先打开一个页面"); return; }
-  const changes = {
-    title: $("pageTitleInput").value.trim(),
-    titleEn: $("pageTitleEnInput").value.trim(),
-    description: $("pageDescInput").value.trim(),
-    template: ($("pageTemplateSelect") && $("pageTemplateSelect")._getValue && $("pageTemplateSelect")._getValue()) || "content",
-    category: ($("pageCategorySelect") && $("pageCategorySelect")._getValue && $("pageCategorySelect")._getValue()) || "",
-  };
-  if (!changes.title) { toast("请填写页面标题"); return; }
+  const data = collectPageForm();
+  if (!data.title) { toast("请填写页面标题"); return; }
   try {
-    await window.studio.pages.save(S.curPage, changes, $("pageMdInput").value);
+    await window.studio.pages.save(S.curPage, data);
+    S.curPageData = data;
     S.pageDirty = false;
     $("pageSaveState").textContent = "已保存";
-    toast("已保存（保真写回）");
+    toast("已保存");
     await Promise.all([loadSitePages(), loadStatus()]);
   } catch (e) { toast("保存失败：" + e.message, 5000); }
 }
 
 async function newPage() {
   if (!S.config) { toast("请先在「设置」里选择博客仓库"); return; }
+  const typeOpts = Object.entries(PAGE_TYPE_LABELS).map(([value, label]) => ({ value, label }));
   const fields = [
-    { label: "页面标题", type: "text", placeholder: "例如：友链", note: "必填，先起个名字" },
-    { label: "英文名（可选）", type: "text", placeholder: "例如：Links" },
-    { label: "页面类型", type: "select", options: Object.entries(TEMPLATE_LABELS).map(([value, label]) => ({ value, label })), value: "content",
-      note: "图文=自由正文；文章列表/碎碎念页=正文作开场白并自动列表；相册=正文里的图片排成网格" },
-    { label: "地址片段 slug", type: "text", placeholder: "例如：links", note: "只能用小写字母、数字、连字符；发布后不要改，等于页面网址" },
-    { label: "简介（可留空）", type: "textarea", rows: 2, placeholder: "一两句介绍这个页面" },
+    { label: "页面名字", type: "text", placeholder: "例如：友链 / 我的相册 / 关于我", note: "就是菜单里显示的名字，不用填技术字段" },
+    { label: "页面类型", type: "select", options: typeOpts, value: "about",
+      note: "关于=个人名片；相册=照片分组；图文页=文字内容；文章列表=自动列文章" },
+    { label: "网址片段", type: "text", placeholder: "例如：links", note: "只用小写字母、数字、连字符；发布后不要改，等于页面网址" },
   ];
   const r = await uiForm("新建页面", fields, {
     okText: "创建并打开",
-    hint: "建好后在左侧「菜单」里就能选到它。新页面会生成在 src/content/pages/。",
+    hint: "建好后左侧会列出页面，右侧填内容；发布后到「菜单」把它加进导航。",
   });
   if (!r) return;
   const title = (r[0] || "").trim();
-  const slug = (r[3] || "").trim();
-  if (!title) { toast("请填写页面标题"); return; }
-  if (!slug) { toast("请填写地址片段 slug"); return; }
+  const type = r[1] || "about";
+  const slug = (r[2] || "").trim();
+  if (!title) { toast("请填写页面名字"); return; }
+  if (!slug) { toast("请填写网址片段"); return; }
   try {
-    const rel = await window.studio.pages.create({
-      title, titleEn: (r[1] || "").trim(), template: r[2] || "content", slug, description: (r[4] || "").trim(),
-    });
+    const rel = await window.studio.pages.create({ title, type, slug });
     await Promise.all([loadSitePages(), loadStatus()]);
     await openPage(rel);
-    toast("已新建页面，可继续编辑并加入菜单");
+    toast("已建好页面，右边填内容就行");
   } catch (e) { toast("新建失败：" + e.message, 5000); }
 }
 
 async function deletePage() {
   if (!S.curPage) { toast("先打开要删除的页面"); return; }
-  const ok = await uiConfirm("删除页面", `把「${$("pageTitleInput").value || S.curPage}」移到系统回收站？\n（可从回收站恢复；若已加入菜单，菜单链接会变成 404，记得一并删除）`, { danger: true });
+  const ok = await uiConfirm("删除页面", `把「${(S.curPageData && S.curPageData.title) || S.curPage}」移到系统回收站？\n（可从回收站恢复；若已加入菜单，菜单链接会变成 404，记得一并删除）`, { danger: true });
   if (!ok) return;
   try {
     await window.studio.pages.delete(S.curPage);
@@ -1004,9 +1199,7 @@ function bind() {
     const card = e.target.closest(".post-card[data-page]");
     if (card) openPage(card.dataset.page);
   });
-  ["pageTitleInput", "pageTitleEnInput", "pageDescInput", "pageMdInput"].forEach((id) => {
-    $(id).addEventListener("input", () => { markPageDirty(); if (id === "pageMdInput" || id === "pageTitleInput") renderPagePreview(); });
-  });
+  bindPageFormEvents();
   $("pageModeTabs").addEventListener("click", (e) => {
     const b = e.target.closest("button");
     if (!b) return;
@@ -1015,6 +1208,7 @@ function bind() {
     const mode = b.dataset.mode;
     $("pageEditPane").style.display = mode === "preview" ? "none" : "flex";
     $("pagePreviewPane").style.display = mode === "edit" ? "none" : "flex";
+    if (mode === "preview") renderPagePreview();
   });
 
   // 站点信息

@@ -58,34 +58,26 @@ export function listSitePages(ws: Workspace): SitePage[] {
     }
   } catch { /* 配置读不到就用兜底名 */ }
 
-  // 自定义页面（src/content/pages/*.md）由后台新建，统一挂在 /p/{slug}/。
+  // 自定义页面（src/content/pages/*.json）由后台新建，统一挂在 /p/{slug}/。
   // 一并纳入菜单可选列表：新建后立刻能选到，不再只有 404 链接。
   const customDir = path.join(ws.root, "src", "content", "pages");
   if (fs.existsSync(customDir)) {
-    const walkCustom = (d: string) => {
-      for (const ent of fs.readdirSync(d, { withFileTypes: true })) {
-        const full = path.join(d, ent.name);
-        if (ent.isDirectory()) { walkCustom(full); continue; }
-        if (!/\.mdx?$/i.test(ent.name) || /^_/.test(ent.name)) continue;
-        const text = fs.readFileSync(full, "utf-8");
-        const fm = /^---\r?\n([\s\S]*?)\r?\n---/.exec(text)?.[1] || "";
-        const pick = (k: string) => {
-          let m = new RegExp(`^\\s*${k}\\s*:\\s*(.+)$`, "m").exec(fm)?.[1]?.trim() ?? "";
-          if (m.endsWith(",")) m = m.slice(0, -1).trim();
-          return m.replace(/^["']|["']$/g, "");
-        };
-        const fileSlug = ent.name.replace(/\.mdx?$/i, "");
-        const slug = pick("slug") || fileSlug;
-        const draft = pick("draft") === "true";
-        if (draft) continue;
-        routes.add(`/p/${slug}/`);
-        // 自定义页的名字跟随它自己的 title（中文）；已经加入 nav 的以 nav 名字为准
-        const zh = pick("title") || fileSlug;
-        const en = pick("titleEn") || zh;
-        if (!navLabels.has(`/p/${slug}/`)) navLabels.set(`/p/${slug}/`, { label: zh, labelEn: en });
-      }
-    };
-    walkCustom(customDir);
+    for (const ent of fs.readdirSync(customDir, { withFileTypes: true })) {
+      if (!ent.isFile() || !/\.json$/i.test(ent.name) || /^_/.test(ent.name)) continue;
+      let data: any;
+      try { data = JSON.parse(fs.readFileSync(path.join(customDir, ent.name), "utf-8")); }
+      catch { continue; }
+      if (!data || typeof data !== "object") continue;
+      const fileSlug = ent.name.replace(/\.json$/i, "");
+      const slug = data.slug || fileSlug;
+      if (data.draft === true) continue;
+      const href = `/p/${slug}/`;
+      routes.add(href);
+      // 名字跟随页面自己的 title；已经加入 nav 的以 nav 名字为准
+      const zh = data.title || fileSlug;
+      const en = data.titleEn || zh;
+      if (!navLabels.has(href)) navLabels.set(href, { label: zh, labelEn: en });
+    }
   }
 
   return [...routes].sort().map((href) => {
