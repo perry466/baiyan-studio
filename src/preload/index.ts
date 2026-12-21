@@ -38,6 +38,7 @@ const api = {
     writeNav: (nav: any[]) => call<any>("config:writeNav", nav),
     writeCategories: (cats: any[]) => call<any>("config:writeCategories", cats),
     reload: () => call<any>("config:reload"),
+    pages: () => call<any[]>("config:pages"),
   },
 
   posts: {

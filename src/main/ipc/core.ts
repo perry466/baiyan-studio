@@ -15,6 +15,7 @@ import { readSettings, writeSettings, type Settings } from "../core/settings";
 import { readSiteConfig, writeNav, writeCategories, type NavItem, type CategoryItem } from "../core/siteconfig";
 import { listPosts, readPost, savePost, createPost } from "../core/posts";
 import { listWhispers, createWhisper, resolveWhisperPath } from "../core/whispers";
+import { listSitePages } from "../core/pages";
 import { status, publish, runBuildCheck, countCategoryUsage } from "../core/gitops";
 
 let currentRoot: string | null = null;
@@ -95,6 +96,7 @@ export function registerCoreHandlers(dir: string) {
     return readSiteConfig(fs.readFileSync(w.configPath, "utf-8"));
   });
   handle("config:categoryUsage", () => countCategoryUsage(ws()));
+  handle("config:pages", () => listSitePages(ws()));
 
   // 文章
   handle("posts:list", () => listPosts(ws()));

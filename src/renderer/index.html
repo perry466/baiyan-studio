@@ -242,6 +242,11 @@ svg{display:block}
 .modal__field{margin-top:var(--space-4)}
 .modal__field label{display:block;font-size:var(--text-xs);color:var(--color-muted);margin-bottom:6px}
 .modal__field input,.modal__field textarea{width:100%;box-sizing:border-box}
+.modal__field input,.modal__field textarea{background:var(--color-bg-elevated);border:1px solid var(--color-border-strong);border-radius:var(--radius-md);padding:8px 12px;font-size:var(--text-sm);outline:none;transition:border-color var(--dur),box-shadow var(--dur)}
+.modal__field input:focus,.modal__field textarea:focus{border-color:var(--color-accent);box-shadow:0 0 0 3px var(--color-accent-ring)}
+.modal__field-note{font-size:var(--text-xs);color:var(--color-faint);margin-top:5px;line-height:1.6}
+.modal__field + .modal__field{margin-top:var(--space-4)}
+.modal .select__menu{top:auto;bottom:calc(100% + 4px)}
 .modal__actions{display:flex;justify-content:flex-end;gap:10px;margin-top:var(--space-6)}
 .modal__hint{font-size:var(--text-xs);color:var(--color-faint);margin-top:var(--space-2)}
 
@@ -476,9 +481,11 @@ code{font-family:var(--font-mono);font-size:.92em;background:var(--color-code-bg
             <button class="btn" style="margin-left:auto" id="btnAddMenu">＋ 新增菜单</button>
           </div>
           <div id="menuList"></div>
-          <div style="margin-top:var(--space-4);font-size:var(--text-xs);color:var(--color-faint);line-height:1.7">
-            顺序即显示顺序 · 「分类」是下拉菜单，选项由站点分类自动生成，不用在这里手填。<br>
-            改动写入 <code>site.config.ts</code> 的 <code>nav</code> 数组（保真写回，不动注释与其他字段），发布后站点生效。
+          <div style="margin-top:var(--space-4);font-size:var(--text-xs);color:var(--color-faint);line-height:1.8">
+            <strong style="color:var(--color-text-soft)">菜单链接怎么填？</strong>点「新增菜单」后，从「链接到哪个页面」里挑一个站点已有的页面即可，不必手打路径。<br>
+            <span style="color:var(--color-accent)">为什么点开是 404？</span>因为链接指向的页面在博客里还不存在。想在菜单里加一个新栏目（比如「友链」），要先在博客里建好那个页面并发布，它才会出现在可选列表里。<br>
+            「分类下拉」是特殊菜单，选项由站点分类自动生成，不用选页面。<br>
+            顺序即显示顺序；改动写入 <code>site.config.ts</code> 的 <code>nav</code> 数组（保真写回，不动注释与其他字段），发布后站点生效。
           </div>
         </div>
       </div></div>
@@ -537,10 +544,10 @@ code{font-family:var(--font-mono);font-size:.92em;background:var(--color-code-bg
               <div class="update-card__title">版本与更新</div>
               <div class="update-card__sub" id="updateSourceSub">升级源：GitHub Releases（未配置）</div>
             </div>
-            <span class="badge-version" style="margin-left:auto" id="appVersionBadge">当前 v1.0.3</span>
+            <span class="badge-version" style="margin-left:auto" id="appVersionBadge">当前 v1.0.4</span>
           </div>
           <div class="field-row">
-            <div class="field"><label>当前版本</label><input id="appVersion" value="v1.0.3" readonly></div>
+            <div class="field"><label>当前版本</label><input id="appVersion" value="v1.0.4" readonly></div>
             <div class="field"><label>更新源（GitHub owner/repo）</label><input id="updateRepoInput" placeholder="owner/repo，留空则不检查更新"></div>
           </div>
           <div class="field"><label>自动检查更新</label><input type="checkbox" id="autoCheckInput" checked></div>
@@ -580,6 +587,7 @@ code{font-family:var(--font-mono);font-size:.92em;background:var(--color-code-bg
     </div>
     <div class="modal__body" id="modalBody"></div>
     <div class="modal__field" id="modalField" style="display:none"><label id="modalFieldLabel"></label><input id="modalInput" type="text"></div>
+    <div id="modalForm" style="display:none"></div>
     <div class="modal__hint" id="modalHint"></div>
     <div class="modal__actions">
       <button class="btn" id="modalCancel">取消</button>

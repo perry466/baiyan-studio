@@ -12,6 +12,7 @@ import { createPost, listPosts } from "../src/main/core/posts";
 import { resolveWorkspace } from "../src/main/core/workspace";
 import { countCategoryUsage, publish } from "../src/main/core/gitops";
 import { parseGitHubRepo, siteUrlFor, watchDeploy } from "../src/main/core/deploy";
+import { listSitePages } from "../src/main/core/pages";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -343,4 +344,29 @@ test("上线检测: 部署失败附 Actions 日志链接", async () => {
   assert.equal(r.ok, false);
   assert.match(r.message, /部署失败/);
   assert.match(r.message, /actions\/runs\/9/);
+});
+
+test("站点页面: 扫描路由、动态段收敛、排除404、名字跟随nav", () => {
+  const t = tmpWorkspace(REAL_STYLE_CONFIG);
+  try {
+    const pagesDir = path.join(t.root, "src", "pages");
+    fs.mkdirSync(path.join(pagesDir, "posts"), { recursive: true });
+    fs.mkdirSync(path.join(pagesDir, "categories"), { recursive: true });
+    fs.writeFileSync(path.join(pagesDir, "index.astro"), "", "utf-8");
+    fs.writeFileSync(path.join(pagesDir, "about.astro"), "", "utf-8");
+    fs.writeFileSync(path.join(pagesDir, "404.astro"), "", "utf-8");
+    fs.writeFileSync(path.join(pagesDir, "rss.xml.ts"), "", "utf-8");
+    fs.writeFileSync(path.join(pagesDir, "posts", "[...slug].astro"), "", "utf-8");
+    fs.writeFileSync(path.join(pagesDir, "categories", "index.astro"), "", "utf-8");
+    const pages = listSitePages(t.ws);
+    const hrefs = pages.map((p) => p.href).sort();
+    assert.deepEqual(hrefs, ["/", "/about/", "/categories/", "/posts/"]);
+    // 动态段 [...slug] 收敛成 /posts/；404 与 rss 被排除
+    assert.ok(!hrefs.includes("/posts/[...slug]/"));
+    // nav 里 /posts/ 叫「文章」，名字跟随 nav
+    const posts = pages.find((p) => p.href === "/posts/")!;
+    assert.equal(posts.label, "文章");
+  } finally {
+    t.cleanup();
+  }
 });

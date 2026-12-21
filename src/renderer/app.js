@@ -1,7 +1,7 @@
 /* ===== 留白 · 后台管理：真实数据驱动（经 window.studio 安全桥） ===== */
 const $ = (id) => document.getElementById(id);
 const S = {
-  root: null, posts: [], whispers: [], cur: null, dirty: false, config: null,
+  root: null, posts: [], whispers: [], cur: null, dirty: false, config: null, pages: [],
   changes: [], settings: null, version: "", usage: {}, updateVersion: "",
 };
 
@@ -31,21 +31,42 @@ function escapeHtml(s) {
 /* ---- 自写模态框：替代系统原生 confirm / prompt ---- */
 const modal = {
   resolve: null,
-  /** 打开模态框；返回 Promise<boolean>（confirm）或 Promise<string|null>（prompt） */
-  open({ title, body, input, value, hint, danger, okText, cancelText }) {
+  mode: "confirm", // confirm | prompt | form
+  /** 打开模态框；confirm→Promise<boolean>，prompt→Promise<string|null>，form→Promise<object|null> */
+  open({ title, body, input, value, hint, danger, okText, cancelText, fields }) {
     return new Promise((resolve) => {
       modal.resolve = resolve;
+      modal.mode = fields ? "form" : (input ? "prompt" : "confirm");
       $("modalTitle").textContent = title || "提示";
       $("modalBody").textContent = body || "";
       $("modalHint").textContent = hint || "";
       const field = $("modalField");
-      if (input) {
+      const formBox = $("modalForm");
+      field.style.display = "none";
+      formBox.style.display = "none";
+      formBox.innerHTML = "";
+      if (fields) {
+        // 多字段表单：text / textarea / select
+        formBox.style.display = "block";
+        formBox.innerHTML = fields.map((f, i) => {
+          const id = `mf_${i}`;
+          const lab = `<label>${escapeHtml(f.label)}</label>`;
+          if (f.type === "select") {
+            return `<div class="modal__field">${lab}<div class="select" id="${id}"><div class="select__trigger"><span class="select__value placeholder">请选择</span><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="m6 9 6 6 6-6"/></svg></div><div class="select__menu"></div></div>${f.note ? `<div class="modal__field-note">${escapeHtml(f.note)}</div>` : ""}</div>`;
+          }
+          if (f.type === "textarea") {
+            return `<div class="modal__field">${lab}<textarea id="${id}" rows="${f.rows || 2}" placeholder="${escapeHtml(f.placeholder || "")}">${escapeHtml(f.value || "")}</textarea>${f.note ? `<div class="modal__field-note">${escapeHtml(f.note)}</div>` : ""}</div>`;
+          }
+          return `<div class="modal__field">${lab}<input id="${id}" type="text" value="${escapeHtml(f.value || "")}" placeholder="${escapeHtml(f.placeholder || "")}">${f.note ? `<div class="modal__field-note">${escapeHtml(f.note)}</div>` : ""}</div>`;
+        }).join("");
+        fields.forEach((f, i) => {
+          if (f.type === "select") bindSelect(`mf_${i}`, f.options || [], f.value || "", null);
+        });
+      } else if (input) {
         field.style.display = "block";
         $("modalFieldLabel").textContent = input;
         $("modalInput").value = value ?? "";
         $("modalInput").placeholder = input;
-      } else {
-        field.style.display = "none";
       }
       $("modalIco").classList.toggle("danger", !!danger);
       $("modalIco").innerHTML = danger
@@ -54,8 +75,23 @@ const modal = {
       $("modalOk").textContent = okText || (danger ? "确定删除" : "确定");
       $("modalCancel").textContent = cancelText || "取消";
       $("modalMask").classList.add("on");
-      setTimeout(() => { if (input) { $("modalInput").focus(); $("modalInput").select(); } }, 60);
+      setTimeout(() => {
+        if (fields) { const first = $("mf_0"); if (first && first.tagName === "INPUT") { first.focus(); first.select(); } }
+        else if (input) { $("modalInput").focus(); $("modalInput").select(); }
+      }, 60);
     });
+  },
+  /** 读取当前表单字段的值 */
+  formValues() {
+    const out = {};
+    const formBox = $("modalForm");
+    if (modal.mode !== "form" || !formBox) return out;
+    formBox.querySelectorAll(".modal__field").forEach((wrap, i) => {
+      const root = wrap.querySelector(".select");
+      const el = wrap.querySelector("input, textarea");
+      out[i] = root ? (root._getValue ? root._getValue() : "") : (el ? el.value : "");
+    });
+    return out;
   },
   close(result) {
     const mask = $("modalMask");
@@ -71,6 +107,10 @@ function uiConfirm(title, body, opts = {}) {
 }
 function uiPrompt(title, label, value = "", opts = {}) {
   return modal.open({ title, input: label, value, hint: opts.hint, okText: opts.okText, body: opts.body || "" });
+}
+/** 多字段表单：fields=[{label,type,value,options,note}]，返回 {0:val,1:val...} 或 null */
+function uiForm(title, fields, opts = {}) {
+  return modal.open({ title, body: opts.body || "", hint: opts.hint, okText: opts.okText, danger: opts.danger, fields });
 }
 
 /* ---- 自写下拉：给 .select 容器绑定选项，value 变化时回调 ---- */
@@ -155,8 +195,8 @@ function fillSettingsForm() {
   $("autoCheckInput").checked = s.autoCheckUpdate !== false;
   if ($("closeToTrayInput")) $("closeToTrayInput").checked = s.closeToTray !== false;
   $("updateRepoInput").value = s.updateRepo || "";
-  $("appVersion").value = "v" + (S.version || "1.0.3");
-  $("appVersionBadge").textContent = "当前 v" + (S.version || "1.0.3");
+  $("appVersion").value = "v" + (S.version || "1.0.4");
+  $("appVersionBadge").textContent = "当前 v" + (S.version || "1.0.4");
   updateSourceSub();
 }
 
@@ -202,7 +242,7 @@ async function boot() {
   try {
     const [settings, version, root] = await Promise.all([
       window.studio.settings.get().catch(() => null),
-      window.studio.version().catch(() => "1.0.3"),
+      window.studio.version().catch(() => "1.0.4"),
       window.studio.workspace.get().catch(() => null),
     ]);
     S.settings = settings || {};
@@ -229,7 +269,12 @@ async function loadPosts() {
 }
 
 async function loadConfig() {
-  S.config = await window.studio.config.read();
+  const [cfg, pages] = await Promise.all([
+    window.studio.config.read(),
+    window.studio.config.pages().catch(() => []),
+  ]);
+  S.config = cfg;
+  S.pages = pages || [];
   renderMenu();
   renderCats();
   fillCategories();
@@ -344,18 +389,24 @@ async function saveCurrent() {
 }
 
 async function newPost() {
-  const title = await uiPrompt("新建文章", "标题（必填，≤60 字）", "", { hint: "先建骨架，摘要和正文稍后补齐" });
-  if (title === null || !title.trim()) return;
   const cats = (S.config && S.config.categories) || [];
-  let cat = "";
-  if (cats.length) {
-    cat = await uiPrompt("新建文章", `分类 slug（可选：${cats.map((c) => c.slug).join(" / ")}）`, cats[0].slug);
-    if (cat === null) return;
-  }
-  const desc = await uiPrompt("新建文章", "摘要（≥20 字，留空则生成占位文案）", "");
-  if (desc === null) return;
+  const fields = [
+    { label: "文章标题", type: "text", placeholder: "例如：我的第一篇文章", note: "必填，先起个名字，正文稍后再写" },
+    { label: "放到哪个栏目", type: "select", options: [
+      { value: "", label: "暂不分类" },
+      ...cats.map((c) => ({ value: c.slug, label: c.label || c.slug })),
+    ], value: "", note: "栏目就是文章的分类，随时可以在编辑区改" },
+    { label: "摘要（可留空）", type: "textarea", rows: 2, placeholder: "一两句话介绍这篇文章", note: "留空会自动填一段占位文字，发表前记得替换" },
+  ];
+  const r = await uiForm("新建文章", fields, {
+    okText: "创建并打开",
+    hint: "会先建一个空壳，标题和正文都能在打开后继续改。",
+  });
+  if (!r) return;
+  const title = (r[0] || "").trim();
+  if (!title) { toast("请先填写文章标题"); return; }
   try {
-    const rel = await window.studio.posts.create({ title: title.trim(), category: cat || "", description: desc });
+    const rel = await window.studio.posts.create({ title, category: r[1] || "", description: r[2] || "" });
     await Promise.all([loadPosts(), loadStatus()]);
     await openPost(rel);
     toast("已新建文章，可继续编辑");
@@ -463,6 +514,16 @@ async function deleteCategory(i) {
 }
 
 /* ---- 菜单（增删改排序，读取 site.nav） ---- */
+/** 站点页面选项：只列真实存在的页面；当前链接若不在列表里也保留，避免编辑时被改掉 */
+function pageOptions(current) {
+  const opts = (S.pages || []).map((p) => ({ value: p.href, label: `${p.label} · ${p.href}` }));
+  if (current && !opts.some((o) => o.value === current)) {
+    opts.unshift({ value: current, label: `当前链接：${current}` });
+  }
+  if (!opts.length) opts.push({ value: "/", label: "首页 · /" });
+  return opts;
+}
+
 function renderMenu() {
   const el = $("menuList");
   if (!el || !S.config) return;
@@ -495,14 +556,21 @@ async function saveNav() {
 
 async function editMenuItem(i) {
   const m = S.config.nav[i];
-  const label = await uiPrompt("编辑菜单 · 名称", "菜单名称（中文）", m.label);
-  if (label === null) return;
-  const labelEn = await uiPrompt("编辑菜单 · 英文名", "英文名", m.labelEn);
-  if (labelEn === null) return;
-  const href = await uiPrompt("编辑菜单 · 链接", "链接（如 /friends/）", m.href);
-  if (href === null) return;
-  const dropdown = await uiConfirm("菜单下拉", "把这个菜单设为「分类」下拉？（选项由站点分类自动生成）", { okText: "设为下拉", cancelText: "保持原样" }) ? "categories" : undefined;
-  S.config.nav[i] = { label: label.trim(), labelEn: labelEn.trim(), href: href.trim(), ...(dropdown ? { dropdown } : {}) };
+  const fields = [
+    { label: "菜单名称（中文）", type: "text", value: m.label || "" },
+    { label: "英文名", type: "text", value: m.labelEn || "" },
+    { label: "链接到哪个页面", type: "select", options: pageOptions(m.href), value: m.href, note: "从站点已有的页面里选，避免点开是 404" },
+    { label: "菜单类型", type: "select", value: m.dropdown === "categories" ? "dropdown" : "link",
+      options: [{ value: "link", label: "普通页面" }, { value: "dropdown", label: "分类下拉（自动列出所有栏目）" }] },
+  ];
+  const r = await uiForm("编辑菜单", fields, { okText: "保存" });
+  if (!r) return;
+  const label = (r[0] || "").trim();
+  if (!label) { toast("请填写菜单名称"); return; }
+  const href = (r[2] || "").trim();
+  const item = { label, labelEn: (r[1] || "").trim() || label, href };
+  if (r[3] === "dropdown") item.dropdown = "categories";
+  S.config.nav[i] = item;
   renderMenu();
   return saveNav();
 }
@@ -692,15 +760,31 @@ function bind() {
 
   $("btnAddMenu").onclick = async () => {
     if (!S.config) { toast("请先在「设置」里选择博客仓库"); return; }
-    const label = await uiPrompt("新增菜单 · 名称", "菜单名称（中文）", "");
-    if (label === null || !label.trim()) return;
-    const labelEn = await uiPrompt("新增菜单 · 英文名", "英文名", label.trim());
-    if (labelEn === null) return;
-    const href = await uiPrompt("新增菜单 · 链接", "链接（如 /friends/）", "/" + (labelEn.trim() || label.trim()).toLowerCase() + "/");
-    if (href === null || !href.trim()) return;
-    S.config.nav.push({ label: label.trim(), labelEn: labelEn.trim() || label.trim(), href: href.trim() });
+    if (!(S.pages || []).length) { toast("没读取到站点页面，请到「设置」确认仓库路径后重试"); return; }
+    const fields = [
+      { label: "菜单名称（中文）", type: "text", placeholder: "例如：读书笔记" },
+      { label: "英文名", type: "text", placeholder: "例如：Reading" },
+      { label: "链接到哪个页面", type: "select", options: pageOptions(""), value: S.pages[0].href,
+        note: "只能选站点里已有的页面，点开才不会是 404" },
+      { label: "菜单类型", type: "select", value: "link",
+        options: [{ value: "link", label: "普通页面" }, { value: "dropdown", label: "分类下拉（自动列出所有栏目）" }],
+        note: "「分类下拉」不用选页面，会自动列出所有栏目" },
+    ];
+    const r = await uiForm("新增菜单", fields, {
+      okText: "添加菜单",
+      hint: "菜单链接从站点已有页面里选。想链接到新页面（如友链页），先在博客里建好那个页面并发布，再回来添加即可。",
+    });
+    if (!r) return;
+    const label = (r[0] || "").trim();
+    if (!label) { toast("请填写菜单名称"); return; }
+    const href = (r[2] || "").trim();
+    const item = { label, labelEn: (r[1] || "").trim() || label, href };
+    if (r[3] === "dropdown") item.dropdown = "categories";
+    S.config.nav.push(item);
     renderMenu();
     await saveNav();
+    if (r[3] === "dropdown") toast("已添加分类下拉菜单");
+    else if (href && !(S.pages || []).some((p) => p.href === href)) toast("已添加，但该链接不在站点页面里，发布后点开可能是 404", 5000);
   };
   $("menuList").addEventListener("click", async (e) => {
     const btn = e.target.closest("[data-act]");
@@ -767,20 +851,18 @@ function bind() {
   window.studio.update.onState(applyUpdateState);
 
   // 自写模态框按钮
-  $("modalOk").onclick = () => {
-    modal.close($("modalField").style.display !== "none" ? $("modalInput").value : true);
-  };
-  $("modalCancel").onclick = () => modal.close($("modalField").style.display !== "none" ? null : false);
+  const cancelValue = () => modal.mode === "form" ? null : (modal.mode === "prompt" ? null : false);
+  const okValue = () => modal.mode === "form" ? modal.formValues() : (modal.mode === "prompt" ? $("modalInput").value : true);
+  $("modalOk").onclick = () => modal.close(okValue());
+  $("modalCancel").onclick = () => modal.close(cancelValue());
   $("modalMask").addEventListener("click", (e) => {
-    if (e.target === $("modalMask")) modal.close($("modalField").style.display !== "none" ? null : false);
+    if (e.target === $("modalMask")) modal.close(cancelValue());
   });
   $("modalInput").addEventListener("keydown", (e) => {
-    if (e.key === "Enter") { e.preventDefault(); $("modalOk").click(); }
+    if (e.key === "Enter" && modal.mode === "prompt") { e.preventDefault(); $("modalOk").click(); }
   });
   document.addEventListener("keydown", (e) => {
-    if (e.key === "Escape" && $("modalMask").classList.contains("on")) {
-      modal.close($("modalField").style.display !== "none" ? null : false);
-    }
+    if (e.key === "Escape" && $("modalMask").classList.contains("on")) modal.close(cancelValue());
   });
 
   // 发布进度：长任务时明确反馈，消除「卡住了？」的疑虑
