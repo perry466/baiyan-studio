@@ -577,6 +577,105 @@ function pfField(label, inner, hint) {
   return `<div class="field"><label>${escapeHtml(label)}</label>${inner}${hint ? `<p class="pf-hint">${escapeHtml(hint)}</p>` : ""}</div>`;
 }
 
+const BLOCK_LABELS = { paragraph: "段落", heading: "小标题", list: "列表", table: "表格" };
+
+/** 旧版纯正文转成段落块；新版直接用 blocks */
+function normalizeBlocks(data) {
+  if (Array.isArray(data.blocks)) return data.blocks;
+  const body = String(data.body || "").trim();
+  if (!body) return [];
+  return body.split(/\n\s*\n/).map((x) => ({ type: "paragraph", text: x.trim() })).filter((b) => b.text);
+}
+
+/** 预览里的行内链接 [文字](链接)，仅允许安全协议 */
+function inlineHtml(s) {
+  const esc = (x) => escapeHtml(x || "");
+  return esc(s).replace(/\[([^\]]+)\]\(([^)\s]+)\)/g, (full, label, url) => {
+    if (!/^(https?:\/\/|mailto:|\/)/i.test(url)) return full;
+    return `<a href="${esc(url)}" rel="noopener noreferrer">${label}</a>`;
+  });
+}
+
+function renderBlocksPreview(blocks) {
+  return (blocks || []).map((b) => {
+    if (b.type === "heading") return `<h2>${inlineHtml(b.text)}</h2>`;
+    if (b.type === "list") {
+      const items = (b.items || []).filter((x) => String(x).trim());
+      return items.length ? `<ul>${items.map((x) => `<li>${inlineHtml(x)}</li>`).join("")}</ul>` : "";
+    }
+    if (b.type === "table") {
+      const headers = b.headers || [];
+      const rows = b.rows || [];
+      if (!headers.length && !rows.length) return "";
+      return `<table>${headers.length ? `<thead><tr>${headers.map((h) => `<th>${inlineHtml(h)}</th>`).join("")}</tr></thead>` : ""}<tbody>${rows.map((r) => `<tr>${r.map((c) => `<td>${inlineHtml(c)}</td>`).join("")}</tr>`).join("")}</tbody></table>`;
+    }
+    return `<p>${inlineHtml(b.text)}</p>`;
+  }).join("");
+}
+
+function renderBlocksForm(blocks) {
+  return (blocks || []).map((b, i) => {
+    let inner = "";
+    if (b.type === "heading") {
+      inner = `<input data-b-text value="${attr(b.text)}" placeholder="小标题文字">`;
+    } else if (b.type === "list") {
+      inner = `<textarea data-b-items rows="4" placeholder="每行一项">${escapeHtml((b.items || []).join("\n"))}</textarea>`;
+    } else if (b.type === "table") {
+      const headers = b.headers || [];
+      const rows = b.rows || [];
+      inner = `<div class="pf-table-edit">
+        <div class="pf-table-row pf-table-row--head">${headers.map((h, c) => `<input data-b-head="${c}" value="${attr(h)}" placeholder="列 ${c + 1}">`).join("")}</div>
+        ${rows.map((r, ri) => `<div class="pf-table-row" data-b-row="${ri}">${headers.map((_, c) => `<input data-b-cell value="${attr(r[c] || "")}" placeholder="单元格">`).join("")}<button class="pf-icon-btn" data-b-row-del title="删除这一行">×</button></div>`).join("")}
+        <div class="pf-table-actions"><button class="pf-add" data-b-col-add>＋ 添加一列</button><button class="pf-add" data-b-row-add>＋ 添加一行</button></div>
+      </div>`;
+    } else {
+      inner = `<textarea data-b-text rows="3" placeholder="写一段正文；支持 [文字](链接) 插入链接">${escapeHtml(b.text || "")}</textarea>`;
+    }
+    return `<div class="pf-block" data-block="${i}" data-btype="${b.type}">
+      <div class="pf-block__head"><span class="pf-block__tag">${BLOCK_LABELS[b.type] || b.type}</span>
+        <span class="pf-block__tools">
+          <button class="pf-icon-btn" data-b-up title="上移">↑</button>
+          <button class="pf-icon-btn" data-b-down title="下移">↓</button>
+          <button class="pf-icon-btn" data-b-del title="删除组件">×</button>
+        </span>
+      </div>${inner}</div>`;
+  }).join("");
+}
+
+function blocksEditorHtml(blocks) {
+  return `<div class="pf-section">
+    <div class="pf-section__head"><span class="pf-section__title">页面组件</span></div>
+    <div data-blocks>${renderBlocksForm(blocks)}</div>
+    <div class="pf-block-add">
+      <button class="pf-add" data-b-add="paragraph">＋ 段落</button>
+      <button class="pf-add" data-b-add="heading">＋ 小标题</button>
+      <button class="pf-add" data-b-add="list">＋ 列表</button>
+      <button class="pf-add" data-b-add="table">＋ 表格</button>
+    </div>
+    <p class="pf-hint">按顺序填写，前台按这里的组件显示；段落里用 [文字](链接) 可插入链接。</p>
+  </div>`;
+}
+
+function collectBlocksFromForm() {
+  const box = $("pageForm");
+  return Array.from(box.querySelectorAll("[data-block]")).map((el) => {
+    const t = el.dataset.btype;
+    if (t === "heading" || t === "paragraph") {
+      const inp = el.querySelector("[data-b-text]");
+      return { type: t, text: inp ? inp.value.trim() : "" };
+    }
+    if (t === "list") {
+      const inp = el.querySelector("[data-b-items]");
+      return { type: "list", items: (inp ? inp.value : "").split("\n").map((x) => x.trim()).filter(Boolean) };
+    }
+    const headers = Array.from(el.querySelectorAll("[data-b-head]")).map((x) => x.value.trim());
+    const rows = Array.from(el.querySelectorAll("[data-b-row]")).map((row) =>
+      Array.from(row.querySelectorAll("[data-b-cell]")).map((x) => x.value.trim())
+    );
+    return { type: "table", headers, rows };
+  });
+}
+
 /** 按类型渲染表单。所有可编辑控件带 data-pf 属性，便于统一收集 */
 function renderPageForm(data) {
   const type = data.type || "text";
@@ -609,7 +708,7 @@ function renderPageForm(data) {
         </div>
       </div>
       ${pfField("显示名", `<input data-pf="name" value="${attr(data.name || "")}" placeholder="不填就用页面标题">`)}
-      ${pfField("自我介绍正文", `<textarea data-pf="body" rows="10" placeholder="段落之间空一行">${escapeHtml(data.body || "")}</textarea>`, "段落之间空一行，前台会分开显示；不用写 Markdown")}
+      ${blocksEditorHtml(normalizeBlocks(data))}
       <div class="pf-section">
         <div class="pf-section__head"><span class="pf-section__title">联系方式</span><button class="pf-icon-btn" data-contact-add title="添加一项">＋</button></div>
         <div data-contacts>${contacts}</div>
@@ -650,13 +749,13 @@ function renderPageForm(data) {
       if ($("pageCategorySelect")) bindSelect("pageCategorySelect", opts, cur, () => markPageDirty());
     }, 0);
   } else {
-    body = pfField("正文", `<textarea data-pf="body" rows="14" placeholder="在这里写正文">${escapeHtml(data.body || "")}</textarea>`, "段落之间空一行；不用写 Markdown");
+    body = blocksEditorHtml(normalizeBlocks(data));
   }
 
   box.innerHTML = common + body;
   $("pageFormTitle").textContent = data.title || "页面内容";
   $("pageTypeBadge").textContent = PAGE_TYPE_LABELS[type] || type;
-  $("pageHrefHint").textContent = `/p/${data.slug || (data.path || "").split("/").pop() || ""}/`;
+  $("pageHrefHint").textContent = data.href || `/p/${data.slug || (data.path || "").split("/").pop() || ""}/`;
 }
 
 /** 从表单收集数据（只读 data-pf / 分组内的控件） */
@@ -674,7 +773,7 @@ function collectPageForm() {
   };
   if (type === "about") {
     data.name = val('[data-pf="name"]');
-    data.body = q('[data-pf="body"]') ? q('[data-pf="body"]').value : "";
+    data.blocks = collectBlocksFromForm();
     data.avatar = S.curPageData ? S.curPageData.avatar : "";
     data.contacts = qa("[data-contact-row]").map((row) => ({
       label: row.querySelector("[data-c-label]").value.trim(),
@@ -691,7 +790,7 @@ function collectPageForm() {
   } else if (type === "posts") {
     data.category = $("pageCategorySelect") && $("pageCategorySelect")._getValue ? $("pageCategorySelect")._getValue() : "";
   } else {
-    data.body = q('[data-pf="body"]') ? q('[data-pf="body"]').value : "";
+    data.blocks = collectBlocksFromForm();
   }
   return data;
 }
@@ -709,7 +808,7 @@ function renderPagePreview() {
 
   if (d.type === "about") {
     const avatar = S.curPageData && S.curPageData.avatar ? `<img src="${attr(assetUrl(S.curPageData.avatar))}" alt="">` : "";
-    html += `<div class="about-preview">${avatar}<div>${paras(d.body)}</div></div>`;
+    html += `<div class="about-preview">${avatar}<div>${renderBlocksPreview(d.blocks)}</div></div>`;
     if (d.contacts && d.contacts.length) {
       html += '<ul style="margin-top:var(--space-5);padding-left:1.2em">' + d.contacts.map((c) => `<li>${esc(c.label)}：${esc(c.value)}</li>`).join("") + "</ul>";
     }
@@ -734,7 +833,7 @@ function renderPagePreview() {
   } else if (d.type === "posts") {
     html += `<p style="color:var(--color-faint)">（发布后这里会自动列出${d.category ? "「" + esc(d.category) + "」分类的" : ""}文章）</p>`;
   } else {
-    html += paras(d.body);
+    html += renderBlocksPreview(d.blocks);
   }
   el.innerHTML = html;
   bindPreviewCarousels(el);
@@ -826,12 +925,53 @@ function bindPageFormEvents() {
   };
 
   box.addEventListener("input", (e) => {
-    if (e.target.closest("[data-pf],[data-c-label],[data-c-value],[data-g-name],[data-p-name]")) sync();
+    if (e.target.closest("[data-pf],[data-c-label],[data-c-value],[data-g-name],[data-p-name],[data-b-text],[data-b-items],[data-b-head],[data-b-cell]")) sync();
   });
 
   box.addEventListener("click", async (e) => {
     const t = e.target.closest("button");
     if (!t) return;
+
+    const blockEl = t.closest("[data-block]");
+    if (t.hasAttribute("data-b-add")) {
+      const data = collectPageForm();
+      const kind = t.dataset.bAdd;
+      const nb = kind === "heading" ? { type: "heading", text: "" }
+        : kind === "list" ? { type: "list", items: [""] }
+        : kind === "table" ? { type: "table", headers: ["", ""], rows: [["", ""]] }
+        : { type: "paragraph", text: "" };
+      data.blocks = (data.blocks || []).concat([nb]);
+      refreshForm(data); return;
+    }
+    if (blockEl && (t.hasAttribute("data-b-up") || t.hasAttribute("data-b-down") || t.hasAttribute("data-b-del"))) {
+      const data = collectPageForm();
+      const bi = Number(blockEl.dataset.block);
+      const arr = data.blocks || [];
+      if (t.hasAttribute("data-b-del")) arr.splice(bi, 1);
+      else {
+        const j = t.hasAttribute("data-b-up") ? bi - 1 : bi + 1;
+        if (j >= 0 && j < arr.length) { const tmp = arr[bi]; arr[bi] = arr[j]; arr[j] = tmp; }
+      }
+      data.blocks = arr;
+      refreshForm(data); return;
+    }
+    if (blockEl && (t.hasAttribute("data-b-row-add") || t.hasAttribute("data-b-row-del") || t.hasAttribute("data-b-col-add"))) {
+      const data = collectPageForm();
+      const bi = Number(blockEl.dataset.block);
+      const b = data.blocks[bi];
+      if (b && b.type === "table") {
+        if (t.hasAttribute("data-b-row-add")) b.rows.push(b.headers.map(() => ""));
+        else if (t.hasAttribute("data-b-row-del")) {
+          const ri = Number(t.closest("[data-b-row]").dataset.bRow);
+          b.rows.splice(ri, 1);
+        } else {
+          b.headers.push("");
+          b.rows.forEach((r) => r.push(""));
+        }
+        refreshForm(data);
+      }
+      return;
+    }
 
     if (t.hasAttribute("data-pick-avatar")) {
       try {

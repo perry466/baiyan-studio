@@ -30,6 +30,12 @@ export interface PhotoGroup {
   photos: Photo[];
 }
 
+/** 关于/图文页的组件块：后台按类型填专门表单，前台按块渲染 */
+export type PageBlock =
+  | { type: "paragraph" | "heading"; text: string }
+  | { type: "list"; items: string[] }
+  | { type: "table"; headers: string[]; rows: string[][] };
+
 /** 页面 JSON 的完整结构（字段都可选，按类型使用） */
 export interface PageData {
   type: PageType;
@@ -37,10 +43,14 @@ export interface PageData {
   titleEn?: string;
   description?: string;
   slug?: string;
+  /** 覆盖默认 /p/{slug}/ 路由，用于把内置页（如 /about/）交给后台维护 */
+  href?: string;
   draft?: boolean;
   avatar?: string;
   name?: string;
+  /** 旧版纯段落正文，保留兼容；新页面用 blocks */
   body?: string;
+  blocks?: PageBlock[];
   contacts?: Contact[];
   groups?: PhotoGroup[];
   category?: string;
@@ -114,7 +124,7 @@ function summarize(ws: Workspace, abs: string): PageSummary {
     slug,
     title: data.title || fileSlug,
     type: data.type,
-    href: `/p/${slug}/`,
+    href: data.href || `/p/${slug}/`,
     draft: data.draft === true,
   };
 }
@@ -152,11 +162,11 @@ function initialData(type: PageType, title: string, titleEn: string, description
   const base: PageData = { type, title, titleEn, description, draft: false };
   switch (type) {
     case "about":
-      return { ...base, avatar: "", name: "", body: "", contacts: [] };
+      return { ...base, avatar: "", name: "", blocks: [], contacts: [] };
     case "gallery":
       return { ...base, groups: [{ name: "", photos: [] }] };
     case "text":
-      return { ...base, body: "" };
+      return { ...base, blocks: [] };
     case "posts":
       return { ...base, category: "" };
   }
@@ -187,10 +197,34 @@ export function createCustomPage(ws: Workspace, input: CreatePageInput): string 
   return rel(ws, abs);
 }
 
+/** 校验组件块结构 */
+function validateBlocks(blocks: unknown): void {
+  if (!Array.isArray(blocks)) throw new Error("页面组件格式不对");
+  for (const [i, b] of blocks.entries()) {
+    if (!b || typeof b !== "object") throw new Error(`第 ${i + 1} 个组件格式不对`);
+    const t = (b as any).type;
+    if (t === "paragraph" || t === "heading") {
+      if (typeof (b as any).text !== "string") throw new Error(`第 ${i + 1} 个组件缺少文字`);
+    } else if (t === "list") {
+      if (!Array.isArray((b as any).items)) throw new Error(`第 ${i + 1} 个列表格式不对`);
+    } else if (t === "table") {
+      if (!Array.isArray((b as any).headers) || !Array.isArray((b as any).rows)) {
+        throw new Error(`第 ${i + 1} 个表格格式不对`);
+      }
+    } else {
+      throw new Error(`第 ${i + 1} 个组件类型不认识`);
+    }
+  }
+}
+
 /** 校验保存的数据：类型字段、照片分组结构、分类必须在站点分类表 */
 function validateData(ws: Workspace, data: PageData): void {
   if (!isType(data.type)) throw new Error("页面类型不合法");
   if (!data.title || !String(data.title).trim()) throw new Error("请填写页面标题");
+  if (data.href !== undefined && (typeof data.href !== "string" || !/^\/[a-z0-9/_-]*\/$/.test(data.href))) {
+    throw new Error("页面网址格式不对");
+  }
+  if (data.blocks !== undefined) validateBlocks(data.blocks);
 
   if (data.type === "posts" && data.category) {
     const cfg = readSiteConfig(fs.readFileSync(ws.configPath, "utf-8"));
@@ -229,7 +263,12 @@ export function saveCustomPage(ws: Workspace, relPath: string, data: PageData): 
   validateData(ws, data);
   // 保留原文件里的 slug（文件名即 URL，不允许通过表单改）
   const existing = parsePage(fs.readFileSync(abs, "utf-8"), relPath);
-  const out: PageData = { ...data, slug: existing.slug || path.basename(abs, ".json") };
+  const { href: _ignored, ...rest } = data;
+  const out: PageData = {
+    ...rest,
+    slug: existing.slug || path.basename(abs, ".json"),
+    ...(existing.href ? { href: existing.href } : data.href ? { href: data.href } : {}),
+  };
   fs.writeFileSync(abs, JSON.stringify(out, null, 2) + "\n", "utf-8");
 }
 

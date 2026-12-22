@@ -19,6 +19,7 @@ import {
   createCustomPage,
   saveCustomPage,
   customPagePath,
+  type PageBlock,
 } from "../src/main/core/custompages";
 import fs from "node:fs";
 import os from "node:os";
@@ -456,6 +457,42 @@ test("自定义页面: 四种类型新建、列表、读取、路径越界", () 
     );
     // 越界路径在触碰文件前就被拒绝
     assert.throws(() => customPagePath(t.ws, "../../outside.json"), /越界/);
+  } finally {
+    t.cleanup();
+  }
+});
+
+test("自定义页面: 组件块与内置路由 href", () => {
+  const t = tmpWorkspace(REAL_STYLE_CONFIG);
+  try {
+    const rel = createCustomPage(t.ws, { title: "关于", type: "about", slug: "about" });
+    const blocks: PageBlock[] = [
+      { type: "paragraph", text: "第一段。" },
+      { type: "heading", text: "现在在做" },
+      { type: "list", items: ["第一项", "第二项"] },
+      { type: "table", headers: ["方向", "内容"], rows: [["排版", "行高"]] },
+    ];
+    saveCustomPage(t.ws, rel, { type: "about", title: "关于", blocks, href: "/about/" });
+    const detail = readCustomPage(t.ws, rel);
+    assert.equal(detail.href, "/about/");
+    assert.deepEqual(detail.data.blocks, blocks);
+    assert.equal(detail.data.href, "/about/");
+    // 菜单选项里认得 /about/，不会重复出现 /p/about/
+    const opts = listSitePages(t.ws);
+    assert.ok(opts.some((p) => p.href === "/about/"));
+    assert.ok(!opts.some((p) => p.href === "/p/about/"));
+    // 表单改不了 href，保存后仍保留
+    saveCustomPage(t.ws, rel, { type: "about", title: "关于", blocks: [{ type: "paragraph", text: "新内容" }] });
+    assert.equal(readCustomPage(t.ws, rel).data.href, "/about/");
+    // 非法组件块拒绝
+    assert.throws(
+      () => saveCustomPage(t.ws, rel, { type: "about", title: "关于", blocks: [{ type: "unknown" }] as any }),
+      /组件类型/,
+    );
+    assert.throws(
+      () => saveCustomPage(t.ws, rel, { type: "about", title: "关于", href: "/evil.com/" }),
+      /网址格式/,
+    );
   } finally {
     t.cleanup();
   }

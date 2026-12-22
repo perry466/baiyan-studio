@@ -213,6 +213,28 @@ svg{display:block}
 .about-preview img{width:72px;height:72px;border-radius:50%;object-fit:cover;border:1px solid var(--color-border);flex-shrink:0}
 .about-preview__tagline{color:var(--color-text-soft);font-size:1.05rem}
 .gallery-preview-group{margin-top:var(--space-5)}
+.pf-block{border:1px solid var(--color-border);border-radius:var(--radius-sm);background:var(--color-bg-elevated);padding:10px;margin-bottom:8px}
+.pf-block__head{display:flex;align-items:center;justify-content:space-between;margin-bottom:8px}
+.pf-block__tag{font-size:11px;font-weight:600;color:var(--color-accent);letter-spacing:.04em}
+.pf-block__tools{display:flex;gap:4px}
+.pf-block input,.pf-block textarea{width:100%}
+.pf-block textarea{resize:vertical;line-height:1.6}
+.pf-block-add{display:grid;grid-template-columns:repeat(4,1fr);gap:6px;margin-top:10px}
+.pf-table-edit{display:flex;flex-direction:column;gap:5px}
+.pf-table-row{display:flex;gap:5px;align-items:center}
+.pf-table-row input{flex:1;min-width:0}
+.pf-table-row--head input{font-weight:600;background:var(--color-surface)}
+.pf-table-actions{display:flex;gap:6px;margin-top:4px}
+.pf-table-actions .pf-add{width:auto;flex:1}
+.prose-preview{line-height:1.9;margin-top:var(--space-5)}
+.prose-preview h2{font-size:1.25rem;margin:var(--space-6) 0 var(--space-3);font-weight:600}
+.prose-preview p{margin:0 0 var(--space-4)}
+.prose-preview ul{padding-left:1.4em;margin:0 0 var(--space-4)}
+.prose-preview li{margin-bottom:4px}
+.prose-preview table{width:100%;border-collapse:collapse;margin:0 0 var(--space-4);font-size:var(--text-sm)}
+.prose-preview th,.prose-preview td{border:1px solid var(--color-border);padding:7px 10px;text-align:left}
+.prose-preview th{background:var(--color-bg-elevated);font-weight:600}
+.prose-preview a{color:var(--color-accent)}
 
 /* ============ 碎碎念视图 ============ */
 .solo-view{overflow:auto;padding:var(--space-8) clamp(24px,6vw,72px)}

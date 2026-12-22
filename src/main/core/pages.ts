@@ -71,7 +71,7 @@ export function listSitePages(ws: Workspace): SitePage[] {
       const fileSlug = ent.name.replace(/\.json$/i, "");
       const slug = data.slug || fileSlug;
       if (data.draft === true) continue;
-      const href = `/p/${slug}/`;
+      const href = typeof data.href === "string" && data.href.startsWith("/") ? data.href : `/p/${slug}/`;
       routes.add(href);
       // 名字跟随页面自己的 title；已经加入 nav 的以 nav 名字为准
       const zh = data.title || fileSlug;
