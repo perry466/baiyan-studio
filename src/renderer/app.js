@@ -1129,6 +1129,15 @@ async function saveSiteInfo() {
   } catch (e) { toast("保存失败：" + e.message, 5000); }
 }
 
+/** 从「站点信息」一键跳到「页面 → 关于」，避免把首页介绍卡片当成关于页正文 */
+async function openAboutPageFromSite() {
+  const nav = document.querySelector('[data-view="pages"]');
+  if (nav) nav.click();
+  const target = (S.sitePages || []).find((p) => p.href === "/about/" || p.path === "src/content/pages/about.json");
+  if (!target) { toast("没找到「关于」页，请刷新仓库或到「页面」新建", 5000); return; }
+  await openPage(target.path);
+}
+
 /* ---- 菜单（增删改排序，读取 site.nav） ---- */
 /** 站点页面选项：只列真实存在的页面；当前链接若不在列表里也保留，避免编辑时被改掉 */
 function pageOptions(current) {
@@ -1419,6 +1428,7 @@ function bind() {
 
   // 站点信息
   $("btnSaveSite").onclick = saveSiteInfo;
+  $("btnEditAboutPage").onclick = openAboutPageFromSite;
 
   $("btnAddMenu").onclick = async () => {
     if (!S.config) { toast("请先在「设置」里选择博客仓库"); return; }

@@ -1,6 +1,6 @@
 {
   "name": "baiyan-studio",
-  "version": "1.2.3",
+  "version": "1.2.4",
   "description": "白砚 · 留白博客内容管理后台（可安装、可在线升级的桌面客户端）",
   "main": "dist/main/index.js",
   "author": "perry466",

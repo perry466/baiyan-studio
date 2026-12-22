@@ -578,7 +578,7 @@ code{font-family:var(--font-mono);font-size:.92em;background:var(--color-code-bg
     <!-- 站点信息视图 -->
     <section class="view" id="view-site">
       <div class="solo-view"><div class="solo-inner">
-        <div class="view-head"><h1>站点信息</h1><p>这些字段都来自 <code>site.config.ts</code>，在这里改会保真写回（不动注释与其它字段），发布后站点生效。</p></div>
+        <div class="view-head"><h1>站点信息</h1><p>这些字段都来自 <code>site.config.ts</code>，在这里改会保真写回（不动注释与其它字段），发布后站点生效。<br>「关于」页的标题、段落、列表与表格不在这里，请到左侧「页面 → 关于」编辑，或用下方按钮直达。</p></div>
         <div class="publish-card" style="padding:var(--space-5)">
           <div class="field-row">
             <div class="field"><label>站点名（中文）</label><input id="siteNameInput" placeholder="留白"></div>
@@ -589,7 +589,12 @@ code{font-family:var(--font-mono);font-size:.92em;background:var(--color-code-bg
             <div class="field"><label>署名（全站唯一作者）</label><input id="siteAuthorInput" placeholder="示例作者"></div>
             <div class="field"><label>建站年份</label><input id="siteStartYearInput" placeholder="2026"></div>
           </div>
-          <div class="field"><label>个人简介（首页介绍卡片）</label><textarea rows="3" id="siteBioInput" placeholder="一两句介绍自己"></textarea></div>
+          <div class="field"><label>个人简介（仅首页介绍卡片，不是「关于」页正文）</label><textarea rows="3" id="siteBioInput" placeholder="一两句介绍自己"></textarea>
+            <div style="display:flex;align-items:center;gap:10px;margin-top:6px">
+              <button class="btn" style="font-size:var(--text-xs)" id="btnEditAboutPage">编辑「关于」页正文 →</button>
+              <span style="font-size:var(--text-xs);color:var(--color-faint)">跳转后可直接改标题、段落、列表与表格</span>
+            </div>
+          </div>
           <div class="field"><label>首页打字机句子（每行一句，建议 1–4 句、每句 20 字内）</label><textarea rows="4" id="siteLinesInput" placeholder="一行一句"></textarea></div>
           <div class="field-row">
             <div class="field"><label>版权声明</label><input id="siteCopyrightInput" placeholder="CC BY-NC-SA 4.0"></div>
