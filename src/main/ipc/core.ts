@@ -11,7 +11,8 @@ import {
   ensureInside,
   type Workspace,
 } from "../core/workspace";
-import { readSettings, writeSettings, type Settings } from "../core/settings";
+import { readSettings, writeSettings, type Settings, type DialogKind } from "../core/settings";
+import { dialogDefaultDir, rememberDialogDir } from "../core/dialog-dirs";
 import { readSiteConfig, writeNav, writeCategories, readSiteInfo, writeSiteInfo, type NavItem, type CategoryItem, type SiteInfo } from "../core/siteconfig";
 import { listPosts, readPost, savePost, createPost } from "../core/posts";
 import { listWhispers, createWhisper, resolveWhisperPath } from "../core/whispers";
@@ -53,6 +54,17 @@ function guard(w: Workspace, rel: string): string {
   return abs;
 }
 
+/** Electron 43+ 不再恢复上次目录，由客户端按场景记忆并传给 defaultPath */
+function pickDialogDir(kind: DialogKind, fallback: string): string | undefined {
+  return dialogDefaultDir(readSettings(userDataDir).dialogDirs, kind, fallback);
+}
+
+/** 仅在用户成功选择后写入，取消不更新记忆 */
+function saveDialogDir(kind: DialogKind, dir: string): void {
+  const next = rememberDialogDir(readSettings(userDataDir).dialogDirs, kind, dir);
+  if (next) writeSettings(userDataDir, { dialogDirs: next });
+}
+
 export function registerCoreHandlers(dir: string) {
   userDataDir = dir;
 
@@ -69,8 +81,10 @@ export function registerCoreHandlers(dir: string) {
     const r = await dialog.showOpenDialog({
       properties: ["openDirectory"],
       title: "选择博客仓库根目录",
+      defaultPath: pickDialogDir("workspace", currentRoot || app.getPath("documents")),
     });
     if (r.canceled || !r.filePaths[0]) return null;
+    saveDialogDir("workspace", r.filePaths[0]);
     return r.filePaths[0];
   });
   handle("workspace:validate", (root: string) => validateRoot(root));
@@ -145,10 +159,12 @@ export function registerCoreHandlers(dir: string) {
     const r = await dialog.showOpenDialog({
       properties: ["openFile"],
       title: "选择要插入的图片",
+      defaultPath: pickDialogDir("importImage", path.join(w.root, "public", "images")),
       filters: [{ name: "图片", extensions: ["png", "jpg", "jpeg", "webp", "gif", "svg", "avif"] }],
     });
     if (r.canceled || !r.filePaths[0]) return null;
     const src = r.filePaths[0];
+    saveDialogDir("importImage", path.dirname(src));
     const imagesDir = path.join(w.root, "public", "images");
     fs.mkdirSync(imagesDir, { recursive: true });
     let name = path.basename(src).replace(/[^\w.\-]/g, "_");
@@ -177,9 +193,11 @@ export function registerCoreHandlers(dir: string) {
     const r = await dialog.showOpenDialog({
       properties: ["openFile", "multiSelections"],
       title: "选择要加入页面的图片",
+      defaultPath: pickDialogDir("importImages", path.join(w.root, "public", "images")),
       filters: [{ name: "图片", extensions: ["png", "jpg", "jpeg", "webp", "gif", "svg", "avif"] }],
     });
     if (r.canceled || !r.filePaths.length) return [];
+    saveDialogDir("importImages", path.dirname(r.filePaths[0]));
     const imagesDir = path.join(w.root, "public", "images");
     fs.mkdirSync(imagesDir, { recursive: true });
     const imported: Array<{ src: string; name: string }> = [];

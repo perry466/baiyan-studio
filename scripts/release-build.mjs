@@ -43,7 +43,7 @@ run(npm, ["exec", "--", "electron-builder", "--win", `-c.directories.output=${ou
 const asar = path.join(root, outDir, "win-unpacked", "resources", "app.asar");
 if (!fs.existsSync(asar)) throw new Error(`找不到打包产物: ${asar}`);
 const buf = fs.readFileSync(asar);
-const markers = ["data-b-add", "btnEditAboutPage", "renderBlocksPreview", "renderPreviewWall", "data-p-name"];
+const markers = ["data-b-add", "btnEditAboutPage", "renderBlocksPreview", "renderPreviewWall", "data-p-name", "dialogDirs"];
 for (const m of markers) {
   if (!buf.includes(Buffer.from(m, "utf8"))) {
     throw new Error(`app.asar 缺少当前版本代码标记 "${m}"，疑似打包了旧界面`);

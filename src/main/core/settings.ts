@@ -7,6 +7,9 @@
 import fs from "node:fs";
 import path from "node:path";
 
+export type DialogKind = "workspace" | "importImage" | "importImages";
+export type DialogDirs = Record<DialogKind, string>;
+
 export interface Settings {
   root: string;              // 博客仓库根目录
   autoCheckUpdate: boolean;  // 启动时自动检查更新
@@ -16,7 +19,15 @@ export interface Settings {
   previewCmd: string;        // 本机预览命令
   prePublishHooks: string[]; // 发布前钩子（每行一条）
   closeToTray: boolean;      // 关闭窗口时最小化到托盘（而不是退出）
+  /** 各文件对话框上次成功使用的目录（Electron 43+ 不再由系统恢复） */
+  dialogDirs: DialogDirs;
 }
+
+export const DEFAULT_DIALOG_DIRS: DialogDirs = {
+  workspace: "",
+  importImage: "",
+  importImages: "",
+};
 
 export const DEFAULT_SETTINGS: Settings = {
   root: "",
@@ -27,6 +38,7 @@ export const DEFAULT_SETTINGS: Settings = {
   previewCmd: "pnpm dev",
   prePublishHooks: [],
   closeToTray: true,
+  dialogDirs: { ...DEFAULT_DIALOG_DIRS },
 };
 
 export function settingsPath(dir: string): string {
@@ -41,6 +53,7 @@ export function readSettings(dir: string): Settings {
       ...DEFAULT_SETTINGS,
       ...parsed,
       prePublishHooks: Array.isArray(parsed.prePublishHooks) ? parsed.prePublishHooks : [],
+      dialogDirs: { ...DEFAULT_DIALOG_DIRS, ...(parsed.dialogDirs || {}) },
     };
   } catch {
     return { ...DEFAULT_SETTINGS };

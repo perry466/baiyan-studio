@@ -7,7 +7,8 @@ import {
 } from "../src/main/core/frontmatter";
 import { readSiteConfig, writeNav, writeCategories, readSiteInfo, writeSiteInfo } from "../src/main/core/siteconfig";
 import { compareVersions } from "../src/main/updates";
-import { readSettings, writeSettings, parseRepo } from "../src/main/core/settings";
+import { readSettings, writeSettings, parseRepo, DEFAULT_DIALOG_DIRS } from "../src/main/core/settings";
+import { dialogDefaultDir, rememberDialogDir } from "../src/main/core/dialog-dirs";
 import { createPost, listPosts } from "../src/main/core/posts";
 import { resolveWorkspace } from "../src/main/core/workspace";
 import { countCategoryUsage, publish } from "../src/main/core/gitops";
@@ -555,5 +556,54 @@ test("自定义页面: 结构化保存、分类校验、草稿不进菜单选项
     assert.ok(!pages.some((p) => p.href === "/p/arts/")); // 草稿被排除
   } finally {
     t.cleanup();
+  }
+});
+
+test("文件对话框：按场景记住上次目录，互不影响且不修改原对象", () => {
+  const base = fs.mkdtempSync(path.join(os.tmpdir(), "baiyan-dlg-"));
+  try {
+    const repoDir = path.join(base, "repo");
+    const picDir = path.join(base, "pics");
+    fs.mkdirSync(repoDir);
+    fs.mkdirSync(picDir);
+    const dirs = { ...DEFAULT_DIALOG_DIRS };
+    const first = rememberDialogDir(dirs, "workspace", repoDir)!;
+    assert.equal(first.workspace, repoDir);
+    assert.equal(dirs.workspace, "");
+    const second = rememberDialogDir(first, "importImages", picDir)!;
+    assert.equal(second.workspace, repoDir);
+    assert.equal(second.importImages, picDir);
+    assert.equal(second.importImage, "");
+    assert.equal(dialogDefaultDir(second, "workspace", picDir), repoDir);
+    assert.equal(dialogDefaultDir(second, "importImage", repoDir), repoDir);
+  } finally {
+    fs.rmSync(base, { recursive: true, force: true });
+  }
+});
+
+test("文件对话框：目录失效回退到 fallback，均无效返回 undefined", () => {
+  const base = fs.mkdtempSync(path.join(os.tmpdir(), "baiyan-dlg2-"));
+  try {
+    const valid = path.join(base, "valid");
+    const gone = path.join(base, "gone");
+    fs.mkdirSync(valid);
+    const dirs = { ...DEFAULT_DIALOG_DIRS, workspace: gone };
+    assert.equal(dialogDefaultDir(dirs, "workspace", valid), valid);
+    assert.equal(dialogDefaultDir(dirs, "importImage", gone), undefined);
+    assert.equal(rememberDialogDir(dirs, "workspace", gone), null);
+  } finally {
+    fs.rmSync(base, { recursive: true, force: true });
+  }
+});
+
+test("设置兼容：旧 settings.json 缺 dialogDirs 时补默认值且可持久化", () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "baiyan-set-"));
+  try {
+    fs.writeFileSync(path.join(dir, "settings.json"), JSON.stringify({ root: "" }), "utf-8");
+    assert.deepEqual(readSettings(dir).dialogDirs, DEFAULT_DIALOG_DIRS);
+    writeSettings(dir, { dialogDirs: { ...DEFAULT_DIALOG_DIRS, importImage: dir } });
+    assert.equal(readSettings(dir).dialogDirs.importImage, dir);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
   }
 });
