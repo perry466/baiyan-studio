@@ -65,7 +65,7 @@ const api = {
     create: (input: any) => call<string>("pages:create", input),
     save: (rel: string, data: any) => call<any>("pages:save", rel, data),
     delete: (rel: string) => call<any>("pages:delete", rel),
-    importImages: () => call<string[]>("pages:importImages"),
+    importImages: () => call<Array<{ src: string; name: string }>>("pages:importImages"),
   },
 
   git: {

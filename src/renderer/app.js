@@ -735,7 +735,7 @@ function renderPageForm(data) {
     body = `
       <div data-groups>${groups}</div>
       <button class="pf-add" data-group-add style="margin-bottom:var(--space-4)">＋ 添加分组</button>
-      <p class="pf-hint">照片用「添加照片」一次可多选，每张可写名字。前台按分组轮播展示：点中间大图放大，点两侧或下方缩略图切换。</p>`;
+      <p class="pf-hint">照片用「添加照片」一次可多选，默认以原文件名命名、可随时修改。前台按编排式照片墙展示，点任意一张放大预览。</p>`;
   } else if (type === "posts") {
     const cats = (S.config && S.config.categories) || [];
     const cur = data.category || "";
@@ -816,17 +816,10 @@ function renderPagePreview() {
     const groups = d.groups || [];
     if (!groups.length) html += '<p style="color:var(--color-faint)">还没有分组，点左边「添加分组」开始。</p>';
     groups.forEach((g) => {
-      const photos = g.photos || [];
-      html += `<div class="gallery-preview-group"><div class="gallery-preview-head"><h3>${esc(g.name || "未命名分组")}</h3>${photos.length > 1 ? `<span class="gallery-preview-count" data-preview-count>1 / ${photos.length}</span>` : ""}</div>`;
+      const photos = (g.photos || []).filter((p) => p && p.src);
+      html += `<div class="gallery-preview-group"><div class="gallery-preview-head"><h3>${esc(g.name || "未命名分组")}</h3><span class="gallery-preview-count">${String(photos.length).padStart(2, "0")} PHOTOS</span></div>`;
       if (photos.length) {
-        const slides = photos.map((p, i) => {
-          const d0 = Math.min(2, i);
-          return `<figure class="gp-slide" data-preview-slide style="--o:${i === 0 ? 0 : d0};--d:${d0}"><div class="gp-card"><img src="${attr(assetUrl(p.src))}" alt="${attr(p.name)}" loading="lazy" draggable="false">${p.name ? `<figcaption>${esc(p.name)}</figcaption>` : ""}</div></figure>`;
-        }).join("");
-        const dots = photos.length > 1
-          ? '<div class="gp-dots">' + photos.map((p, i) => `<button type="button" class="gp-dot${i === 0 ? " is-active" : ""}" data-preview-dot aria-label="第 ${i + 1} 张"><img src="${attr(assetUrl(p.src))}" alt="" draggable="false"></button>`).join("") + "</div>"
-          : "";
-        html += `<div class="gp-carousel" data-preview-carousel><div class="gp-track" data-preview-track>${slides}</div>${dots}</div>`;
+        html += '<div class="pw-wall">' + renderPreviewWall(photos) + "</div>";
       } else html += '<p style="color:var(--color-faint)">还没有照片</p>';
       html += "</div>";
     });
@@ -836,53 +829,40 @@ function renderPagePreview() {
     html += renderBlocksPreview(d.blocks);
   }
   el.innerHTML = html;
-  bindPreviewCarousels(el);
 }
 
-/** 预览里的相册轮播：与前台一致，滚动到哪张哪张居中放大，可点缩略图/两侧图切换 */
-function bindPreviewCarousels(scope) {
-  scope.querySelectorAll("[data-preview-carousel]").forEach((wrap) => {
-    const track = wrap.querySelector("[data-preview-track]");
-    const slides = Array.from(wrap.querySelectorAll("[data-preview-slide]"));
-    if (!track || !slides.length) return;
-    const dots = Array.from(wrap.querySelectorAll("[data-preview-dot]"));
-    const group = wrap.closest(".gallery-preview-group");
-    const count = group ? group.querySelector("[data-preview-count]") : null;
-    let index = 0;
-    let raf = 0;
-    const update = () => {
-      raf = 0;
-      const center = track.scrollLeft + track.clientWidth / 2;
-      const width = slides[0].offsetWidth || 1;
-      let nearest = 0;
-      let best = Number.POSITIVE_INFINITY;
-      slides.forEach((el, i) => {
-        const dist = el.offsetLeft + el.offsetWidth / 2 - center;
-        el.style.setProperty("--o", (dist / width).toFixed(3));
-        el.style.setProperty("--d", Math.min(2, Math.abs(dist / width)).toFixed(3));
-        if (Math.abs(dist) < best) { best = Math.abs(dist); nearest = i; }
-      });
-      if (nearest !== index) {
-        index = nearest;
-        dots.forEach((dot, i) => dot.classList.toggle("is-active", i === index));
-        if (count) count.textContent = `${index + 1} / ${slides.length}`;
-      }
-    };
-    const goTo = (target) => {
-      const i = ((target % slides.length) + slides.length) % slides.length;
-      const el = slides[i];
-      track.scrollTo({ left: el.offsetLeft + el.offsetWidth / 2 - track.clientWidth / 2, behavior: "smooth" });
-    };
-    track.addEventListener("scroll", () => { if (!raf) raf = requestAnimationFrame(update); }, { passive: true });
-    dots.forEach((dot, i) => dot.addEventListener("click", () => goTo(i)));
-    track.addEventListener("click", (e) => {
-      const slide = e.target.closest("[data-preview-slide]");
-      if (!slide) return;
-      const i = slides.indexOf(slide);
-      if (i !== index) goTo(i);
-    });
-    update();
-  });
+/** 后台预览的照片墙槽位：与前台 12 列编排节奏一致（1+2+3+1+1） */
+function renderPreviewWall(photos) {
+  const n = photos.length;
+  if (n <= 0) return "";
+  const row = (spans, start = 1, align = "start") => ({ spans, start, align });
+  let rows;
+  if (n === 1) rows = [row([12])];
+  else if (n === 2) rows = [row([7, 5], 1, "end")];
+  else if (n === 3) rows = [row([4, 5, 3], 1, "center")];
+  else if (n === 4) rows = [row([12]), row([6, 6], 1, "center")];
+  else if (n === 5) rows = [row([12]), row([7, 5], 1, "end"), row([6], 4, "center")];
+  else if (n === 6) rows = [row([12]), row([7, 5], 1, "end"), row([4, 5, 3], 1, "center")];
+  else if (n === 7) rows = [row([12]), row([7, 5], 1, "end"), row([4, 5, 3], 1, "center"), row([6], 4, "center")];
+  else {
+    rows = [row([12]), row([7, 5], 1, "end"), row([4, 5, 3], 1, "center"), row([8], 3), row([6], 4, "center")];
+    let left = n - 8;
+    while (left >= 3) { rows.push(row([4, 4, 4], 1, "center")); left -= 3; }
+    if (left === 2) rows.push(row([6, 6], 1, "center"));
+    else if (left === 1) rows.push(row([6], 4, "center"));
+  }
+  let ci = 0;
+  return rows.map((r, ri) => {
+    let col = r.start;
+    return r.spans.map((span) => {
+      const p = photos[ci];
+      if (!p) return "";
+      const order = ++ci;
+      const out = `<figure class="pw-item" style="--col:${col} / span ${span};--row:${ri + 1};--align:${r.align}"><div class="pw-frame"><img src="${attr(assetUrl(p.src))}" alt="${attr(p.name)}" loading="lazy" draggable="false"></div><figcaption class="pw-meta"><span class="pw-num">${String(order).padStart(2, "0")}</span>${p.name ? `<span>${escapeHtml(p.name)}</span>` : ""}</figcaption></figure>`;
+      col += span;
+      return out;
+    }).join("");
+  }).join("");
 }
 
 async function openPage(rel) {
@@ -975,8 +955,8 @@ function bindPageFormEvents() {
 
     if (t.hasAttribute("data-pick-avatar")) {
       try {
-        const urls = await window.studio.pages.importImages();
-        if (urls && urls[0]) { S.curPageData.avatar = urls[0]; refreshForm(); }
+        const imgs = await window.studio.pages.importImages();
+        if (imgs && imgs[0]) { S.curPageData.avatar = imgs[0].src; refreshForm(); }
       } catch (err) { toast("选择头像失败：" + err.message, 5000); }
       return;
     }
@@ -1015,12 +995,12 @@ function bindPageFormEvents() {
     if (t.hasAttribute("data-photo-add")) {
       const gi = Number(t.closest("[data-group]").dataset.group);
       try {
-        const urls = await window.studio.pages.importImages();
-        if (!urls || !urls.length) return;
+        const imgs = await window.studio.pages.importImages();
+        if (!imgs || !imgs.length) return;
         const data = collectPageForm();
         data.groups = data.groups || [];
         data.groups[gi] = data.groups[gi] || { name: "", photos: [] };
-        for (const src of urls) data.groups[gi].photos.push({ name: "", src });
+        for (const f of imgs) data.groups[gi].photos.push({ name: f.name || "", src: f.src });
         refreshForm(data);
       } catch (err) { toast("添加照片失败：" + err.message, 5000); }
       return;

@@ -171,8 +171,8 @@ export function registerCoreHandlers(dir: string) {
     saveCustomPage(ws(), rel, data);
     return { ok: true };
   });
-  // 页面图片：多选，复制到 public/images，返回 /images/... 路径数组（相册一次加多张）
-  handle("pages:importImages", async () => {
+  // 页面图片：多选，复制到 public/images，返回路径 + 原文件名（不含扩展名）作为照片默认名
+  handle("pages:importImages", async (): Promise<Array<{ src: string; name: string }>> => {
     const w = ws();
     const r = await dialog.showOpenDialog({
       properties: ["openFile", "multiSelections"],
@@ -182,8 +182,9 @@ export function registerCoreHandlers(dir: string) {
     if (r.canceled || !r.filePaths.length) return [];
     const imagesDir = path.join(w.root, "public", "images");
     fs.mkdirSync(imagesDir, { recursive: true });
-    const urls: string[] = [];
+    const imported: Array<{ src: string; name: string }> = [];
     for (const src of r.filePaths) {
+      const originalName = path.basename(src, path.extname(src));
       let name = path.basename(src).replace(/[^\w.\-]/g, "_");
       let target = path.join(imagesDir, name);
       let n = 1;
@@ -192,9 +193,9 @@ export function registerCoreHandlers(dir: string) {
         target = path.join(imagesDir, `${path.basename(name, ext)}-${n++}${ext}`);
       }
       fs.copyFileSync(src, target);
-      urls.push("/images/" + path.basename(target));
+      imported.push({ src: "/images/" + path.basename(target), name: originalName });
     }
-    return urls;
+    return imported;
   });
   handle("pages:delete", async (rel: string) => {
     const w = ws();
