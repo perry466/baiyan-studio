@@ -59,7 +59,7 @@ const modal = {
           if (f.type === "textarea") {
             return `<div class="modal__field">${lab}<textarea id="${id}" rows="${f.rows || 2}" placeholder="${escapeHtml(f.placeholder || "")}">${escapeHtml(f.value || "")}</textarea>${f.note ? `<div class="modal__field-note">${escapeHtml(f.note)}</div>` : ""}</div>`;
           }
-          return `<div class="modal__field">${lab}<input id="${id}" type="text" value="${escapeHtml(f.value || "")}" placeholder="${escapeHtml(f.placeholder || "")}">${f.note ? `<div class="modal__field-note">${escapeHtml(f.note)}</div>` : ""}</div>`;
+          return `<div class="modal__field">${lab}<input id="${id}" type="text" value="${escapeHtml(f.value || "")}" placeholder="${escapeHtml(f.placeholder || "")}"${f.readonly ? " readonly" : ""}>${f.note ? `<div class="modal__field-note">${escapeHtml(f.note)}</div>` : ""}</div>`;
         }).join("");
         fields.forEach((f, i) => {
           if (f.type === "select") bindSelect(`mf_${i}`, f.options || [], f.value || "", null);
@@ -477,32 +477,38 @@ async function saveCategories() {
 
 async function editCategory(i) {
   const c = S.config.categories[i];
-  const label = await uiPrompt("编辑分类 · 名称", "分类名称（中文）", c.label);
-  if (label === null) return;
-  const labelEn = await uiPrompt("编辑分类 · 英文名", "英文名", c.labelEn);
-  if (labelEn === null) return;
-  const slug = await uiPrompt("编辑分类 · slug", "slug（小写字母、数字、连字符；改动会影响已有文章）", c.slug);
-  if (slug === null) return;
-  const description = await uiPrompt("编辑分类 · 描述", "描述", c.description || "");
-  if (description === null) return;
-  if (!/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(slug.trim())) { toast("slug 格式不合法", 4000); return; }
-  S.config.categories[i] = { slug: slug.trim(), label: label.trim(), labelEn: labelEn.trim(), description: description.trim() };
+  const r = await uiForm("编辑分类", [
+    { label: "分类名称（中文）", value: c.label },
+    { label: "英文名", value: c.labelEn },
+    { label: "slug", value: c.slug, readonly: true, note: "slug 与文章分类和网址关联，创建后不可修改" },
+    { label: "描述", type: "textarea", rows: 2, value: c.description || "" },
+  ], { okText: "保存" });
+  if (!r) return;
+  const label = (r[0] || "").trim();
+  const labelEn = (r[1] || "").trim();
+  const description = (r[3] || "").trim();
+  if (!label || !labelEn) { toast("中文名和英文名不能为空", 4000); return; }
+  S.config.categories[i] = { slug: c.slug, label, labelEn, description };
   renderCats(); fillCategories();
   return saveCategories();
 }
 
 async function addCategory() {
-  const slug = await uiPrompt("新增分类 · slug", "新分类 slug（小写字母、数字、连字符）", "");
-  if (!slug || !slug.trim()) return;
-  if (!/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(slug.trim())) { toast("slug 格式不合法", 4000); return; }
-  if (S.config.categories.some((c) => c.slug === slug.trim())) { toast("这个 slug 已存在", 4000); return; }
-  const label = await uiPrompt("新增分类 · 名称", "分类名称（中文）", slug.trim());
-  if (label === null) return;
-  const labelEn = await uiPrompt("新增分类 · 英文名", "英文名", slug.trim());
-  if (labelEn === null) return;
-  const description = await uiPrompt("新增分类 · 描述", "描述（可留空）", "");
-  if (description === null) return;
-  S.config.categories.push({ slug: slug.trim(), label: label.trim(), labelEn: labelEn.trim() || slug.trim(), description: description.trim() });
+  const r = await uiForm("新增分类", [
+    { label: "slug（小写字母、数字、连字符）", value: "", placeholder: "如 travel", note: "创建后不可修改；文章的分类字段要用这个值" },
+    { label: "分类名称（中文）", value: "", placeholder: "如 旅行" },
+    { label: "英文名", value: "", placeholder: "如 Travel" },
+    { label: "描述（可留空）", type: "textarea", rows: 2, value: "" },
+  ], { okText: "新增" });
+  if (!r) return;
+  const slug = (r[0] || "").trim();
+  const label = (r[1] || "").trim();
+  const labelEn = (r[2] || "").trim();
+  const description = (r[3] || "").trim();
+  if (!/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(slug)) { toast("slug 格式不合法", 4000); return; }
+  if (S.config.categories.some((c) => c.slug === slug)) { toast("这个 slug 已存在", 4000); return; }
+  if (!label || !labelEn) { toast("中文名和英文名不能为空", 4000); return; }
+  S.config.categories.push({ slug, label, labelEn: labelEn || slug, description });
   renderCats(); fillCategories();
   return saveCategories();
 }
