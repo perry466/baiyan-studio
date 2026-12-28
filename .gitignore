@@ -17,3 +17,9 @@ builder-debug.yml
 *.log
 *.tmp
 .DS_Store
+
+# 安装界面位图：分档 PNG（installer-*@<档位>.png）入库；BMP 与未分档中间图是生成物
+build/*.bmp
+build/installer-start.png
+build/installer-bg.png
+build/installer-done.png

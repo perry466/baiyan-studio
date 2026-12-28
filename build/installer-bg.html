@@ -1,0 +1,95 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<title>白砚 · 安装背景</title>
+<style>
+  :root{
+    --bg:#faf7f0; --paper:#ffffff; --ink:#1b1f24; --muted:#6b7280;
+    --line:#e6e2d8; --accent:#9e3b2b;
+    --font-sans:system-ui,-apple-system,"Segoe UI","PingFang SC","Microsoft YaHei",sans-serif;
+    --font-serif:"Songti SC","Noto Serif SC","SimSun",ui-serif,Georgia,serif;
+  }
+  *{margin:0;padding:0;box-sizing:border-box}
+  html,body{width:1000px;height:628px;overflow:hidden;background:var(--bg);font-family:var(--font-sans);color:var(--ink)}
+  .window{width:1000px;height:628px;display:flex;flex-direction:column;position:relative}
+  .bar{height:52px;flex:0 0 52px;display:flex;align-items:center;justify-content:space-between;padding:0 22px}
+  .bar__brand{display:flex;align-items:center;gap:10px;font-size:14px;color:var(--muted)}
+  .mark{width:26px;height:26px;border-radius:7px;background:var(--accent);display:grid;place-items:center;box-shadow:0 3px 8px -3px rgb(158 59 43 / .5)}
+  .mark span{font-family:var(--font-serif);font-size:16px;font-weight:700;color:#fff;line-height:1;transform:translateY(-1px)}
+  .hero{flex:1;display:grid;grid-template-columns:1fr 410px;align-items:center;padding:0 60px 0 62px;gap:20px;min-height:0}
+  .headline{font-family:var(--font-serif);font-size:46px;font-weight:600;letter-spacing:.01em;line-height:1.25;color:var(--ink)}
+  .headline em{font-style:normal;color:var(--accent)}
+  .sub{margin-top:16px;font-size:15px;color:var(--muted);letter-spacing:.01em}
+  .steps{margin-top:42px;display:flex;flex-direction:column;gap:16px}
+  .step{display:flex;align-items:center;gap:12px;font-size:14px;color:#7a8089}
+  .step svg{width:17px;height:17px;flex:0 0 17px}
+  .step.done{color:#5c636d}
+  .step.done svg{stroke:#5c9a72}
+  .step.active{color:var(--accent);font-weight:600}
+  .step.active svg{stroke:var(--accent)}
+  .art{position:relative;height:290px;width:100%}
+  .grid-paper{
+    position:absolute;right:18px;top:6px;width:256px;height:232px;transform:rotate(-8deg);border-radius:3px;
+    background-color:#eef0f4;
+    background-image:linear-gradient(to right, rgb(158 59 43 / .11) 1px, transparent 1px),linear-gradient(to bottom, rgb(158 59 43 / .11) 1px, transparent 1px);
+    background-size:23px 23px;box-shadow:0 8px 24px -14px rgb(30 25 20 / .18);
+  }
+  .card{
+    position:absolute;right:56px;top:56px;width:248px;height:196px;background:var(--paper);
+    border-radius:12px;transform:rotate(5deg);box-shadow:0 24px 48px -18px rgb(35 28 22 / .22),0 2px 6px rgb(35 28 22 / .05);
+    padding:24px 22px;display:flex;flex-direction:column;
+  }
+  .card__top{display:flex;align-items:center;gap:11px}
+  .card__mark{width:36px;height:36px;border-radius:9px;background:var(--accent);display:grid;place-items:center;transform:rotate(-5deg)}
+  .card__mark span{font-family:var(--font-serif);font-size:22px;color:#fff;font-weight:700;line-height:1;transform:translateY(-1px)}
+  .card__name{font-family:var(--font-serif);font-size:19px;font-weight:700;letter-spacing:.06em}
+  .card__lines{margin-top:32px;display:flex;flex-direction:column;gap:11px}
+  .card__lines i{height:7px;border-radius:99px;background:#e4e1d8;display:block}
+  .card__lines i:first-child{width:100%}
+  .card__lines i:last-child{width:66%}
+  .card__go{align-self:flex-end;margin-top:auto;width:38px;height:38px;border-radius:50%;background:var(--accent);display:grid;place-items:center;color:#fff;box-shadow:0 8px 16px -6px rgb(158 59 43 / .55)}
+  .card__go svg{width:17px;height:17px;stroke:currentColor;stroke-width:2;fill:none}
+  .progress-box{padding:0 62px}
+  .progress-head{display:flex;align-items:baseline;justify-content:space-between;margin-bottom:12px;height:28px}
+  .progress-head b{font-size:15px;font-weight:700}
+  .progress-head b span{font-weight:400;color:var(--muted);font-size:13px;margin-left:8px}
+  .track{height:9px;border-radius:99px;background:#e8e4da;overflow:hidden;position:relative}
+  .detail{margin-top:12px;font-size:13px;color:var(--muted);min-height:18px}
+  .foot{margin-top:26px;border-top:1px solid var(--line);height:84px;flex:0 0 84px;display:flex;align-items:center;justify-content:space-between;padding:0 62px}
+  .foot__hint{font-size:13px;color:var(--muted)}
+</style>
+</head>
+<body>
+<div class="window">
+  <div class="bar">
+    <div class="bar__brand"><div class="mark"><span>留</span></div><span>欢迎使用白砚</span></div>
+  </div>
+  <div class="hero">
+    <div>
+      <h1 class="headline">正在为你准备 <em>白砚</em></h1>
+      <p class="sub">让记录与发布，回到安静而顺手的样子。</p>
+      <div class="steps">
+        <div class="step done"><svg viewBox="0 0 20 20" fill="none" stroke-width="1.8"><path d="M4 10.5l4 4 8-8.5"/></svg><span>安装前检查已完成</span></div>
+        <div class="step active"><svg viewBox="0 0 20 20" fill="none" stroke-width="1.6"><path d="M5 3h7l3 3v11H5z"/><path d="M12 3v3h3M7.5 10h5M7.5 13h3.5"/></svg><span>正在写入程序文件</span></div>
+        <div class="step"><svg viewBox="0 0 20 20" fill="none" stroke-width="1.6"><rect x="2.5" y="3.5" width="15" height="10" rx="1.5"/><path d="M7 16.5h6M10 13.5v3"/></svg><span>稍后创建快捷方式</span></div>
+      </div>
+    </div>
+    <div class="art">
+      <div class="grid-paper"></div>
+      <div class="card">
+        <div class="card__top"><div class="card__mark"><span>留</span></div><div class="card__name">白砚</div></div>
+        <div class="card__lines"><i></i><i></i></div>
+        <div class="card__go"><svg viewBox="0 0 20 20"><path d="M4 10h11M10.5 5.5L15 10l-4.5 4.5"/></svg></div>
+      </div>
+    </div>
+  </div>
+  <div class="progress-box">
+    <div class="progress-head"><b>正在安装<span> · 写入程序文件</span></b></div>
+    <div class="track"></div>
+    <div class="detail" id="detail">正在提取文件…</div>
+  </div>
+  <div class="foot"><span class="foot__hint">请等待安装完成。</span></div>
+</div>
+</body>
+</html>
