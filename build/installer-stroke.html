@@ -1,0 +1,97 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<title>白砚 · 笔刷进度</title>
+<style>
+  *{margin:0;padding:0;box-sizing:border-box}
+  html,body{width:876px;height:24px;overflow:hidden;background:#faf7f0}
+  svg{display:block}
+</style>
+</head>
+<body>
+<svg id="strip" width="876" height="24" viewBox="0 0 876 24" xmlns="http://www.w3.org/2000/svg">
+  <defs>
+    <!-- 笔触毛边：把规则矩形边缘打散成墨迹的参差感 -->
+    <filter id="rough" x="-3%" y="-80%" width="106%" height="260%">
+      <feTurbulence type="fractalNoise" baseFrequency="0.052 0.46" numOctaves="2" seed="11" result="noise"/>
+      <feDisplacementMap in="SourceGraphic" in2="noise" scale="2.4" xChannelSelector="R" yChannelSelector="G"/>
+    </filter>
+    <linearGradient id="ink" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0" stop-color="#a84734"/>
+      <stop offset=".45" stop-color="#9e3b2b"/>
+      <stop offset="1" stop-color="#862a1d"/>
+    </linearGradient>
+    <clipPath id="clip"><rect x="0" y="0" width="876" height="24"/></clipPath>
+  </defs>
+
+  <!-- 稿纸刻度：一条淡淡的横线 + 十分位小刻度 -->
+  <line x1="0" y1="12.5" x2="876" y2="12.5" stroke="#e8e1d2" stroke-width="1"/>
+  <g stroke="#ddd4c0" stroke-width="1">
+    <line x1="0.5" y1="8" x2="0.5" y2="17"/>
+    <line x1="87.6" y1="9" x2="87.6" y2="16"/>
+    <line x1="175.2" y1="9" x2="175.2" y2="16"/>
+    <line x1="262.8" y1="9" x2="262.8" y2="16"/>
+    <line x1="350.4" y1="9" x2="350.4" y2="16"/>
+    <line x1="438" y1="7.5" x2="438" y2="17.5"/>
+    <line x1="525.6" y1="9" x2="525.6" y2="16"/>
+    <line x1="613.2" y1="9" x2="613.2" y2="16"/>
+    <line x1="700.8" y1="9" x2="700.8" y2="16"/>
+    <line x1="788.4" y1="9" x2="788.4" y2="16"/>
+    <line x1="875.5" y1="8" x2="875.5" y2="17"/>
+  </g>
+
+  <g clip-path="url(#clip)">
+    <!-- 笔身：主墨条 + 渗墨暗线 + 顶部高光 -->
+    <g filter="url(#rough)">
+      <rect id="body" x="0" y="8.1" width="0" height="7.8" rx="3.9" fill="url(#ink)"/>
+      <rect id="pool" x="0" y="11.1" width="0" height="2.4" rx="1.2" fill="#77251a" opacity=".5"/>
+      <rect id="sheen" x="3" y="8.9" width="0" height="1.5" rx=".75" fill="#ffffff" opacity=".16"/>
+    </g>
+    <!-- 笔锋：收笔处略鼓的墨头 + 飞白（由脚本按进度定位） -->
+    <g id="head" filter="url(#rough)"></g>
+  </g>
+</svg>
+<script>
+  // 进度 0..100：把笔触裁剪到对应宽度，并在收笔处画墨头与飞白
+  const q = new URLSearchParams(location.search);
+  const pct = Math.max(0, Math.min(100, Number(q.get("p") || 100)));
+  const W = 876;
+  const w = W * pct / 100;
+  // 笔身只画到收笔位置（超出部分由墨头、飞白接续），100% 时由 clip 收在右端
+  const setW = (id, v) => document.getElementById(id).setAttribute("width", String(Math.max(0, v)));
+  setW("body", w);
+  setW("pool", w);
+  setW("sheen", w - 6);
+  const NS = "http://www.w3.org/2000/svg";
+  const head = document.getElementById("head");
+  if (pct > 0 && pct < 100) {
+    const add = (tag, attrs) => {
+      const el = document.createElementNS(NS, tag);
+      for (const [k, v] of Object.entries(attrs)) el.setAttribute(k, String(v));
+      head.appendChild(el);
+    };
+    // 墨头：比笔身略粗的椭圆，随进度落在收笔处
+    add("ellipse", { cx: w - 2.5, cy: 12, rx: 5.4, ry: 5.0, fill: "#7d281c" });
+    add("ellipse", { cx: w - 4.5, cy: 12, rx: 5.2, ry: 4.8, fill: "url(#ink)" });
+    // 飞白：几根从笔头向右甩出的干笔丝，越远越细越淡
+    const tails = [
+      [w - 3, 9.1, 11, 0.55, 1.25],
+      [w - 2, 11.4, 15, 0.75, 1.5],
+      [w - 2, 13.6, 13, 0.6, 1.35],
+      [w - 3, 15.6, 8, 0.4, 1.0],
+    ];
+    for (const [x0, y, len, op, sw] of tails) {
+      add("path", {
+        d: `M${x0} ${y} q ${len * 0.6} ${-0.4} ${len} ${(12 - y) * 0.05}`,
+        fill: "none",
+        stroke: "#8f3323",
+        "stroke-width": sw,
+        "stroke-linecap": "round",
+        opacity: op,
+      });
+    }
+  }
+</script>
+</body>
+</html>

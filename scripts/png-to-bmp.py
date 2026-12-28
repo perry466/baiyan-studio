@@ -91,6 +91,7 @@ if __name__ == "__main__":
         targets = sys.argv[1:]
     else:
         targets = [f"{page}@{scale}" for page in ("installer-start", "installer-bg", "installer-done") for scale in SCALES]
+        targets += [f"stroke-{k:02d}@{scale}" for scale in SCALES for k in range(21)]
     for name in targets:
         png, bmp = here / f"{name}.png", here / f"{name}.bmp"
         w, h, bpp, rows = read_png(png)

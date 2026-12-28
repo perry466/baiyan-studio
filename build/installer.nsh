@@ -4,10 +4,11 @@
  * 保留 electron-builder 官方的安装 / 卸载 / 注册表 / 快捷方式逻辑，
  * 整个向导从第一屏起都用「白砚」自己的界面：
  *   起始页（选安装位置）→ 进度页（安装完成后就地切成完成画面）
- * 全程同一块无边框画布：高分位图底图 + 原生输入框 / 进度条 / 按钮，不出现 Windows 默认向导页面。
+ * 全程同一块无边框画布：高分位图底图 + 原生输入框 / 按钮 + 自绘笔刷进度条，不出现 Windows 默认向导页面。
  *
- * 资源：build/installer-{start,bg,done}@<档位>.bmp，由 scripts/make-installer-art.mjs
- * 从 build/installer-{start,bg,done}.html 渲染并转换（档位 100/125/150/175/200）。
+ * 资源：build/installer-{start,bg,done}@<档位>.bmp 与进度条逐帧 build/stroke-00..20@<档位>.bmp，
+ * 由 scripts/make-installer-art.mjs 从 build/installer-{start,bg,done,stroke}.html 渲染并转换
+ * （档位 100/125/150/175/200；分档 PNG 除 stroke-* 外入库，BMP 与 stroke-* PNG 是生成物）。
  * 系统自带的「安装方式（所有用户/仅我）」与「选择目录」页在 package.json 与 customInstallMode 里关掉，
  * 由起始页统一接管（固定按当前用户安装，目录可在起始页更换）。
  *
@@ -37,13 +38,21 @@
  * 5. nsDialogs::Create 会把父窗口禁用（模态）：进度页那个隐藏对话框创建后必须立刻
  *    EnableWindow($HWNDPARENT, 1) 恢复，否则安装完成后向导结束不了。
  * 6. PBM_GETRANGE 在本机实测 wParam=0 才返回上限（文档写反），wParam=1 返回下限（为 0）。
- * 7. 进度条与背景位图同属内层对话框，必须把进度条 SetWindowPos 到 z 序顶端
- *    （hWndInsertAfter=0），否则会被后创建的位图控件盖住；
- *    先 SetWindowTheme(进度条,"","") 关掉主题，PBM_SETBARCOLOR 才会生效。
+ * 7. 原生进度条现在被隐藏、只用来读数（位置/量程仍由 NSIS 更新），画面交给 21 帧位图。
+ *    若哪天改回原生进度条：它必须 SetWindowPos 到 z 序顶端（hWndInsertAfter=0），否则被后建的
+ *    位图控件盖住；且要先 SetWindowTheme(进度条,"","") 关掉主题，PBM_SETBARCOLOR 才生效。
  * 8. 定时器回调（BaiyanTimer）里只能用 NSIS 内置指令，绝不能调插件（System::Call / Call 到含
  *    System::Call 的函数都不行）。Nsis7z::Extract 解压时会泵消息，此时定时器回调重入 NSIS
  *    虚拟机，再嵌套一次插件调用会让安装器直接崩溃（0xC0000005）或卡死在半路。
  *    百分比文字用内置 SendMessage(WM_SETTEXT) 更新。安装段结束（BaiyanInstEnd）后定时器不再触发。
+ * 9. 笔刷进度条：installer-stroke.html 按 0/5/…/100% 渲染 21 帧（稿纸刻度 + 朱砂笔触，笔锋带飞白），
+ *    由 make-installer-art.mjs 生成 build/stroke-XX@档位.{png,bmp}。页面 SHOW 里把 21 个 Static 位图
+ *    一次性建好（LoadImage/CreateWindowEx 都是插件调用，只能在 SHOW 里做），定时器纯用内置指令：
+ *    读 PBM_GETPOS / PBM_GETRANGE → WM_SETTEXT 写百分比 → ShowWindow 切帧 → Call BaiyanFrameHandle
+ *    （纯 StrCpy 查表，绝不含插件）。进度只进不退（换 Section 时 PBM 会回退）；刚进页面 NSIS 可能先报
+ *    一次 100%，在见过 <100% 之前忽略 100%（$BaiyanSeenUnder）。
+ * 10. 百分比 Static 的背景必须不透明（${BAIYAN_BG_RGB} = 页面底色 #FAF7F0，该区域整块纯色）：
+ *     transparent 时每次 WM_SETTEXT 只重画新字、不清旧字，数字会叠影成一团。
  */
 
 !include "LogicLib.nsh"
@@ -52,6 +61,7 @@
 !ifndef BUILD_UNINSTALLER
 
 !define /ifndef BAIYAN_ACCENT_RGB 0x9E3B2B   ; SetCtlColors 用 0xRRGGBB
+!define /ifndef BAIYAN_BG_RGB     0xFAF7F0   ; 安装页底色（来自 installer-*.html 的 --bg）
 !define /ifndef BAIYAN_ACCENT_BGR 0x002B3B9E ; PBM_SETBARCOLOR 用 COLORREF(BGR)
 !define /ifndef BAIYAN_TRACK_BGR  0x00DAE4E8 ; PBM_SETBKCOLOR 用 COLORREF(BGR)
 
@@ -89,6 +99,12 @@
 !define BAIYAN_PILL_Y 567
 !define BAIYAN_PILL_W 108
 !define BAIYAN_PILL_H 40
+; 笔刷进度条：设计稿里条带的位置与尺寸（installer-stroke.html 逐帧渲染 0%..100%，每 5% 一帧）
+!define BAIYAN_STROKE_X 62
+!define BAIYAN_STROKE_Y 471
+!define BAIYAN_STROKE_W 876
+!define BAIYAN_STROKE_H 24
+!define BAIYAN_STROKE_FRAMES 21
 ; 起始页：路径输入框（底图白框内）、浏览 / 取消按钮
 !define BAIYAN_EDIT_X 70
 !define BAIYAN_EDIT_Y 481
@@ -109,6 +125,30 @@ Var BaiyanH         ; 画布物理高
 Var BaiyanProgress  ; NSIS 原生进度条句柄
 Var BaiyanPct       ; 百分比文字控件
 Var BaiyanPctFont   ; 百分比字体
+Var BaiyanF00        ; 笔刷进度第 00 帧位图控件
+Var BaiyanF01        ; 笔刷进度第 01 帧位图控件
+Var BaiyanF02        ; 笔刷进度第 02 帧位图控件
+Var BaiyanF03        ; 笔刷进度第 03 帧位图控件
+Var BaiyanF04        ; 笔刷进度第 04 帧位图控件
+Var BaiyanF05        ; 笔刷进度第 05 帧位图控件
+Var BaiyanF06        ; 笔刷进度第 06 帧位图控件
+Var BaiyanF07        ; 笔刷进度第 07 帧位图控件
+Var BaiyanF08        ; 笔刷进度第 08 帧位图控件
+Var BaiyanF09        ; 笔刷进度第 09 帧位图控件
+Var BaiyanF10        ; 笔刷进度第 10 帧位图控件
+Var BaiyanF11        ; 笔刷进度第 11 帧位图控件
+Var BaiyanF12        ; 笔刷进度第 12 帧位图控件
+Var BaiyanF13        ; 笔刷进度第 13 帧位图控件
+Var BaiyanF14        ; 笔刷进度第 14 帧位图控件
+Var BaiyanF15        ; 笔刷进度第 15 帧位图控件
+Var BaiyanF16        ; 笔刷进度第 16 帧位图控件
+Var BaiyanF17        ; 笔刷进度第 17 帧位图控件
+Var BaiyanF18        ; 笔刷进度第 18 帧位图控件
+Var BaiyanF19        ; 笔刷进度第 19 帧位图控件
+Var BaiyanF20        ; 笔刷进度第 20 帧位图控件
+Var BaiyanFrameIdx  ; 当前显示的进度帧（-1 = 没有显示）
+Var BaiyanShownPct  ; 已经画出来的最大百分比（进度只进不退）
+Var BaiyanSeenUnder ; 是否已经见过 <100% 的真实进度（用于忽略进页瞬间的假 100%）
 Var BaiyanBtnFont   ; 按钮字体
 Var BaiyanInner     ; 内层页面对话框
 Var BaiyanCanvas    ; 底图与文字挂载的对话框（进度页=内层页面对话框，起始页=nsDialogs 对话框）
@@ -173,22 +213,127 @@ Var BaiyanDone      ; 是否已完成安装（.onGUIEnd 据此决定是否启动
     File /oname=$PLUGINSDIR\installer-start.bmp "${PROJECT_DIR}\build\installer-start@100.bmp"
     File /oname=$PLUGINSDIR\installer-bg.bmp "${PROJECT_DIR}\build\installer-bg@100.bmp"
     File /oname=$PLUGINSDIR\installer-done.bmp "${PROJECT_DIR}\build\installer-done@100.bmp"
+    File /oname=$PLUGINSDIR\stroke-00.bmp "${PROJECT_DIR}\build\stroke-00@100.bmp"
+    File /oname=$PLUGINSDIR\stroke-01.bmp "${PROJECT_DIR}\build\stroke-01@100.bmp"
+    File /oname=$PLUGINSDIR\stroke-02.bmp "${PROJECT_DIR}\build\stroke-02@100.bmp"
+    File /oname=$PLUGINSDIR\stroke-03.bmp "${PROJECT_DIR}\build\stroke-03@100.bmp"
+    File /oname=$PLUGINSDIR\stroke-04.bmp "${PROJECT_DIR}\build\stroke-04@100.bmp"
+    File /oname=$PLUGINSDIR\stroke-05.bmp "${PROJECT_DIR}\build\stroke-05@100.bmp"
+    File /oname=$PLUGINSDIR\stroke-06.bmp "${PROJECT_DIR}\build\stroke-06@100.bmp"
+    File /oname=$PLUGINSDIR\stroke-07.bmp "${PROJECT_DIR}\build\stroke-07@100.bmp"
+    File /oname=$PLUGINSDIR\stroke-08.bmp "${PROJECT_DIR}\build\stroke-08@100.bmp"
+    File /oname=$PLUGINSDIR\stroke-09.bmp "${PROJECT_DIR}\build\stroke-09@100.bmp"
+    File /oname=$PLUGINSDIR\stroke-10.bmp "${PROJECT_DIR}\build\stroke-10@100.bmp"
+    File /oname=$PLUGINSDIR\stroke-11.bmp "${PROJECT_DIR}\build\stroke-11@100.bmp"
+    File /oname=$PLUGINSDIR\stroke-12.bmp "${PROJECT_DIR}\build\stroke-12@100.bmp"
+    File /oname=$PLUGINSDIR\stroke-13.bmp "${PROJECT_DIR}\build\stroke-13@100.bmp"
+    File /oname=$PLUGINSDIR\stroke-14.bmp "${PROJECT_DIR}\build\stroke-14@100.bmp"
+    File /oname=$PLUGINSDIR\stroke-15.bmp "${PROJECT_DIR}\build\stroke-15@100.bmp"
+    File /oname=$PLUGINSDIR\stroke-16.bmp "${PROJECT_DIR}\build\stroke-16@100.bmp"
+    File /oname=$PLUGINSDIR\stroke-17.bmp "${PROJECT_DIR}\build\stroke-17@100.bmp"
+    File /oname=$PLUGINSDIR\stroke-18.bmp "${PROJECT_DIR}\build\stroke-18@100.bmp"
+    File /oname=$PLUGINSDIR\stroke-19.bmp "${PROJECT_DIR}\build\stroke-19@100.bmp"
+    File /oname=$PLUGINSDIR\stroke-20.bmp "${PROJECT_DIR}\build\stroke-20@100.bmp"
   ${ElseIf} $BaiyanScale == 125
     File /oname=$PLUGINSDIR\installer-start.bmp "${PROJECT_DIR}\build\installer-start@125.bmp"
     File /oname=$PLUGINSDIR\installer-bg.bmp "${PROJECT_DIR}\build\installer-bg@125.bmp"
     File /oname=$PLUGINSDIR\installer-done.bmp "${PROJECT_DIR}\build\installer-done@125.bmp"
+    File /oname=$PLUGINSDIR\stroke-00.bmp "${PROJECT_DIR}\build\stroke-00@125.bmp"
+    File /oname=$PLUGINSDIR\stroke-01.bmp "${PROJECT_DIR}\build\stroke-01@125.bmp"
+    File /oname=$PLUGINSDIR\stroke-02.bmp "${PROJECT_DIR}\build\stroke-02@125.bmp"
+    File /oname=$PLUGINSDIR\stroke-03.bmp "${PROJECT_DIR}\build\stroke-03@125.bmp"
+    File /oname=$PLUGINSDIR\stroke-04.bmp "${PROJECT_DIR}\build\stroke-04@125.bmp"
+    File /oname=$PLUGINSDIR\stroke-05.bmp "${PROJECT_DIR}\build\stroke-05@125.bmp"
+    File /oname=$PLUGINSDIR\stroke-06.bmp "${PROJECT_DIR}\build\stroke-06@125.bmp"
+    File /oname=$PLUGINSDIR\stroke-07.bmp "${PROJECT_DIR}\build\stroke-07@125.bmp"
+    File /oname=$PLUGINSDIR\stroke-08.bmp "${PROJECT_DIR}\build\stroke-08@125.bmp"
+    File /oname=$PLUGINSDIR\stroke-09.bmp "${PROJECT_DIR}\build\stroke-09@125.bmp"
+    File /oname=$PLUGINSDIR\stroke-10.bmp "${PROJECT_DIR}\build\stroke-10@125.bmp"
+    File /oname=$PLUGINSDIR\stroke-11.bmp "${PROJECT_DIR}\build\stroke-11@125.bmp"
+    File /oname=$PLUGINSDIR\stroke-12.bmp "${PROJECT_DIR}\build\stroke-12@125.bmp"
+    File /oname=$PLUGINSDIR\stroke-13.bmp "${PROJECT_DIR}\build\stroke-13@125.bmp"
+    File /oname=$PLUGINSDIR\stroke-14.bmp "${PROJECT_DIR}\build\stroke-14@125.bmp"
+    File /oname=$PLUGINSDIR\stroke-15.bmp "${PROJECT_DIR}\build\stroke-15@125.bmp"
+    File /oname=$PLUGINSDIR\stroke-16.bmp "${PROJECT_DIR}\build\stroke-16@125.bmp"
+    File /oname=$PLUGINSDIR\stroke-17.bmp "${PROJECT_DIR}\build\stroke-17@125.bmp"
+    File /oname=$PLUGINSDIR\stroke-18.bmp "${PROJECT_DIR}\build\stroke-18@125.bmp"
+    File /oname=$PLUGINSDIR\stroke-19.bmp "${PROJECT_DIR}\build\stroke-19@125.bmp"
+    File /oname=$PLUGINSDIR\stroke-20.bmp "${PROJECT_DIR}\build\stroke-20@125.bmp"
   ${ElseIf} $BaiyanScale == 150
     File /oname=$PLUGINSDIR\installer-start.bmp "${PROJECT_DIR}\build\installer-start@150.bmp"
     File /oname=$PLUGINSDIR\installer-bg.bmp "${PROJECT_DIR}\build\installer-bg@150.bmp"
     File /oname=$PLUGINSDIR\installer-done.bmp "${PROJECT_DIR}\build\installer-done@150.bmp"
+    File /oname=$PLUGINSDIR\stroke-00.bmp "${PROJECT_DIR}\build\stroke-00@150.bmp"
+    File /oname=$PLUGINSDIR\stroke-01.bmp "${PROJECT_DIR}\build\stroke-01@150.bmp"
+    File /oname=$PLUGINSDIR\stroke-02.bmp "${PROJECT_DIR}\build\stroke-02@150.bmp"
+    File /oname=$PLUGINSDIR\stroke-03.bmp "${PROJECT_DIR}\build\stroke-03@150.bmp"
+    File /oname=$PLUGINSDIR\stroke-04.bmp "${PROJECT_DIR}\build\stroke-04@150.bmp"
+    File /oname=$PLUGINSDIR\stroke-05.bmp "${PROJECT_DIR}\build\stroke-05@150.bmp"
+    File /oname=$PLUGINSDIR\stroke-06.bmp "${PROJECT_DIR}\build\stroke-06@150.bmp"
+    File /oname=$PLUGINSDIR\stroke-07.bmp "${PROJECT_DIR}\build\stroke-07@150.bmp"
+    File /oname=$PLUGINSDIR\stroke-08.bmp "${PROJECT_DIR}\build\stroke-08@150.bmp"
+    File /oname=$PLUGINSDIR\stroke-09.bmp "${PROJECT_DIR}\build\stroke-09@150.bmp"
+    File /oname=$PLUGINSDIR\stroke-10.bmp "${PROJECT_DIR}\build\stroke-10@150.bmp"
+    File /oname=$PLUGINSDIR\stroke-11.bmp "${PROJECT_DIR}\build\stroke-11@150.bmp"
+    File /oname=$PLUGINSDIR\stroke-12.bmp "${PROJECT_DIR}\build\stroke-12@150.bmp"
+    File /oname=$PLUGINSDIR\stroke-13.bmp "${PROJECT_DIR}\build\stroke-13@150.bmp"
+    File /oname=$PLUGINSDIR\stroke-14.bmp "${PROJECT_DIR}\build\stroke-14@150.bmp"
+    File /oname=$PLUGINSDIR\stroke-15.bmp "${PROJECT_DIR}\build\stroke-15@150.bmp"
+    File /oname=$PLUGINSDIR\stroke-16.bmp "${PROJECT_DIR}\build\stroke-16@150.bmp"
+    File /oname=$PLUGINSDIR\stroke-17.bmp "${PROJECT_DIR}\build\stroke-17@150.bmp"
+    File /oname=$PLUGINSDIR\stroke-18.bmp "${PROJECT_DIR}\build\stroke-18@150.bmp"
+    File /oname=$PLUGINSDIR\stroke-19.bmp "${PROJECT_DIR}\build\stroke-19@150.bmp"
+    File /oname=$PLUGINSDIR\stroke-20.bmp "${PROJECT_DIR}\build\stroke-20@150.bmp"
   ${ElseIf} $BaiyanScale == 175
     File /oname=$PLUGINSDIR\installer-start.bmp "${PROJECT_DIR}\build\installer-start@175.bmp"
     File /oname=$PLUGINSDIR\installer-bg.bmp "${PROJECT_DIR}\build\installer-bg@175.bmp"
     File /oname=$PLUGINSDIR\installer-done.bmp "${PROJECT_DIR}\build\installer-done@175.bmp"
+    File /oname=$PLUGINSDIR\stroke-00.bmp "${PROJECT_DIR}\build\stroke-00@175.bmp"
+    File /oname=$PLUGINSDIR\stroke-01.bmp "${PROJECT_DIR}\build\stroke-01@175.bmp"
+    File /oname=$PLUGINSDIR\stroke-02.bmp "${PROJECT_DIR}\build\stroke-02@175.bmp"
+    File /oname=$PLUGINSDIR\stroke-03.bmp "${PROJECT_DIR}\build\stroke-03@175.bmp"
+    File /oname=$PLUGINSDIR\stroke-04.bmp "${PROJECT_DIR}\build\stroke-04@175.bmp"
+    File /oname=$PLUGINSDIR\stroke-05.bmp "${PROJECT_DIR}\build\stroke-05@175.bmp"
+    File /oname=$PLUGINSDIR\stroke-06.bmp "${PROJECT_DIR}\build\stroke-06@175.bmp"
+    File /oname=$PLUGINSDIR\stroke-07.bmp "${PROJECT_DIR}\build\stroke-07@175.bmp"
+    File /oname=$PLUGINSDIR\stroke-08.bmp "${PROJECT_DIR}\build\stroke-08@175.bmp"
+    File /oname=$PLUGINSDIR\stroke-09.bmp "${PROJECT_DIR}\build\stroke-09@175.bmp"
+    File /oname=$PLUGINSDIR\stroke-10.bmp "${PROJECT_DIR}\build\stroke-10@175.bmp"
+    File /oname=$PLUGINSDIR\stroke-11.bmp "${PROJECT_DIR}\build\stroke-11@175.bmp"
+    File /oname=$PLUGINSDIR\stroke-12.bmp "${PROJECT_DIR}\build\stroke-12@175.bmp"
+    File /oname=$PLUGINSDIR\stroke-13.bmp "${PROJECT_DIR}\build\stroke-13@175.bmp"
+    File /oname=$PLUGINSDIR\stroke-14.bmp "${PROJECT_DIR}\build\stroke-14@175.bmp"
+    File /oname=$PLUGINSDIR\stroke-15.bmp "${PROJECT_DIR}\build\stroke-15@175.bmp"
+    File /oname=$PLUGINSDIR\stroke-16.bmp "${PROJECT_DIR}\build\stroke-16@175.bmp"
+    File /oname=$PLUGINSDIR\stroke-17.bmp "${PROJECT_DIR}\build\stroke-17@175.bmp"
+    File /oname=$PLUGINSDIR\stroke-18.bmp "${PROJECT_DIR}\build\stroke-18@175.bmp"
+    File /oname=$PLUGINSDIR\stroke-19.bmp "${PROJECT_DIR}\build\stroke-19@175.bmp"
+    File /oname=$PLUGINSDIR\stroke-20.bmp "${PROJECT_DIR}\build\stroke-20@175.bmp"
   ${Else}
     File /oname=$PLUGINSDIR\installer-start.bmp "${PROJECT_DIR}\build\installer-start@200.bmp"
     File /oname=$PLUGINSDIR\installer-bg.bmp "${PROJECT_DIR}\build\installer-bg@200.bmp"
     File /oname=$PLUGINSDIR\installer-done.bmp "${PROJECT_DIR}\build\installer-done@200.bmp"
+    File /oname=$PLUGINSDIR\stroke-00.bmp "${PROJECT_DIR}\build\stroke-00@200.bmp"
+    File /oname=$PLUGINSDIR\stroke-01.bmp "${PROJECT_DIR}\build\stroke-01@200.bmp"
+    File /oname=$PLUGINSDIR\stroke-02.bmp "${PROJECT_DIR}\build\stroke-02@200.bmp"
+    File /oname=$PLUGINSDIR\stroke-03.bmp "${PROJECT_DIR}\build\stroke-03@200.bmp"
+    File /oname=$PLUGINSDIR\stroke-04.bmp "${PROJECT_DIR}\build\stroke-04@200.bmp"
+    File /oname=$PLUGINSDIR\stroke-05.bmp "${PROJECT_DIR}\build\stroke-05@200.bmp"
+    File /oname=$PLUGINSDIR\stroke-06.bmp "${PROJECT_DIR}\build\stroke-06@200.bmp"
+    File /oname=$PLUGINSDIR\stroke-07.bmp "${PROJECT_DIR}\build\stroke-07@200.bmp"
+    File /oname=$PLUGINSDIR\stroke-08.bmp "${PROJECT_DIR}\build\stroke-08@200.bmp"
+    File /oname=$PLUGINSDIR\stroke-09.bmp "${PROJECT_DIR}\build\stroke-09@200.bmp"
+    File /oname=$PLUGINSDIR\stroke-10.bmp "${PROJECT_DIR}\build\stroke-10@200.bmp"
+    File /oname=$PLUGINSDIR\stroke-11.bmp "${PROJECT_DIR}\build\stroke-11@200.bmp"
+    File /oname=$PLUGINSDIR\stroke-12.bmp "${PROJECT_DIR}\build\stroke-12@200.bmp"
+    File /oname=$PLUGINSDIR\stroke-13.bmp "${PROJECT_DIR}\build\stroke-13@200.bmp"
+    File /oname=$PLUGINSDIR\stroke-14.bmp "${PROJECT_DIR}\build\stroke-14@200.bmp"
+    File /oname=$PLUGINSDIR\stroke-15.bmp "${PROJECT_DIR}\build\stroke-15@200.bmp"
+    File /oname=$PLUGINSDIR\stroke-16.bmp "${PROJECT_DIR}\build\stroke-16@200.bmp"
+    File /oname=$PLUGINSDIR\stroke-17.bmp "${PROJECT_DIR}\build\stroke-17@200.bmp"
+    File /oname=$PLUGINSDIR\stroke-18.bmp "${PROJECT_DIR}\build\stroke-18@200.bmp"
+    File /oname=$PLUGINSDIR\stroke-19.bmp "${PROJECT_DIR}\build\stroke-19@200.bmp"
+    File /oname=$PLUGINSDIR\stroke-20.bmp "${PROJECT_DIR}\build\stroke-20@200.bmp"
   ${EndIf}
 !macroend
 
@@ -270,6 +415,30 @@ Function BaiyanResetPage
   StrCpy $BaiyanBg ""
   StrCpy $BaiyanGo ""
   StrCpy $BaiyanDone 0
+  StrCpy $BaiyanFrameIdx -1
+  StrCpy $BaiyanShownPct 0
+  StrCpy $BaiyanSeenUnder 0
+  StrCpy $BaiyanF00 ""
+  StrCpy $BaiyanF01 ""
+  StrCpy $BaiyanF02 ""
+  StrCpy $BaiyanF03 ""
+  StrCpy $BaiyanF04 ""
+  StrCpy $BaiyanF05 ""
+  StrCpy $BaiyanF06 ""
+  StrCpy $BaiyanF07 ""
+  StrCpy $BaiyanF08 ""
+  StrCpy $BaiyanF09 ""
+  StrCpy $BaiyanF10 ""
+  StrCpy $BaiyanF11 ""
+  StrCpy $BaiyanF12 ""
+  StrCpy $BaiyanF13 ""
+  StrCpy $BaiyanF14 ""
+  StrCpy $BaiyanF15 ""
+  StrCpy $BaiyanF16 ""
+  StrCpy $BaiyanF17 ""
+  StrCpy $BaiyanF18 ""
+  StrCpy $BaiyanF19 ""
+  StrCpy $BaiyanF20 ""
 FunctionEnd
 
 ; ======================================================================
@@ -412,7 +581,7 @@ Function BaiyanStartCancel
 FunctionEnd
 
 ; ======================================================================
-; 进度页：位图底图 + 原生进度条 + 百分比 + 原生取消按钮
+; 进度页：位图底图 + 笔刷进度条（21 帧位图）+ 百分比
 ; ======================================================================
 
 /** 百分比数字跟随真实进度条；到 100% 且 Next 可用后自动前进 */
@@ -434,7 +603,91 @@ Function BaiyanTimer
   ${If} $0 > 100
     StrCpy $0 100
   ${EndIf}
+  ; 刚进页面时 NSIS 会先报一次 100%（安装其实还没开始）：没见过 <100% 之前不认 100%
+  ${If} $0 >= 100
+  ${AndIf} $BaiyanSeenUnder == 0
+    Return
+  ${EndIf}
+  ${If} $0 < 100
+    StrCpy $BaiyanSeenUnder 1
+  ${EndIf}
+  ; 进度只进不退：NSIS 换 Section 时会重置进度位置/量程，别让笔触倒着缩回去
+  ${If} $0 <= $BaiyanShownPct
+    Return
+  ${EndIf}
+  StrCpy $BaiyanShownPct $0
   SendMessage $BaiyanPct ${WM_SETTEXT} 0 "STR:$0%" $2
+
+  ; 切到对应帧：四舍五入到最近的 5%
+  IntOp $4 $0 + 2
+  IntOp $4 $4 / 5
+  ${If} $4 > 20
+    StrCpy $4 20
+  ${EndIf}
+  ${If} $4 == $BaiyanFrameIdx
+    Return
+  ${EndIf}
+  StrCpy $R0 $BaiyanFrameIdx
+  ${If} $R0 >= 0
+    Call BaiyanFrameHandle
+    ${If} $R3 != ""
+      ShowWindow $R3 ${SW_HIDE}
+    ${EndIf}
+  ${EndIf}
+  StrCpy $BaiyanFrameIdx $4
+  StrCpy $R0 $BaiyanFrameIdx
+  Call BaiyanFrameHandle
+  ${If} $R3 != ""
+    ShowWindow $R3 ${SW_SHOWNOACTIVATE}
+  ${EndIf}
+FunctionEnd
+
+/** 输入 $R0 = 帧号 0..20，输出 $R3 = 对应的位图控件句柄（空 = 没有） */
+Function BaiyanFrameHandle
+  StrCpy $R3 ""
+  ${If} $R0 == 0
+    StrCpy $R3 $BaiyanF00
+  ${ElseIf} $R0 == 1
+    StrCpy $R3 $BaiyanF01
+  ${ElseIf} $R0 == 2
+    StrCpy $R3 $BaiyanF02
+  ${ElseIf} $R0 == 3
+    StrCpy $R3 $BaiyanF03
+  ${ElseIf} $R0 == 4
+    StrCpy $R3 $BaiyanF04
+  ${ElseIf} $R0 == 5
+    StrCpy $R3 $BaiyanF05
+  ${ElseIf} $R0 == 6
+    StrCpy $R3 $BaiyanF06
+  ${ElseIf} $R0 == 7
+    StrCpy $R3 $BaiyanF07
+  ${ElseIf} $R0 == 8
+    StrCpy $R3 $BaiyanF08
+  ${ElseIf} $R0 == 9
+    StrCpy $R3 $BaiyanF09
+  ${ElseIf} $R0 == 10
+    StrCpy $R3 $BaiyanF10
+  ${ElseIf} $R0 == 11
+    StrCpy $R3 $BaiyanF11
+  ${ElseIf} $R0 == 12
+    StrCpy $R3 $BaiyanF12
+  ${ElseIf} $R0 == 13
+    StrCpy $R3 $BaiyanF13
+  ${ElseIf} $R0 == 14
+    StrCpy $R3 $BaiyanF14
+  ${ElseIf} $R0 == 15
+    StrCpy $R3 $BaiyanF15
+  ${ElseIf} $R0 == 16
+    StrCpy $R3 $BaiyanF16
+  ${ElseIf} $R0 == 17
+    StrCpy $R3 $BaiyanF17
+  ${ElseIf} $R0 == 18
+    StrCpy $R3 $BaiyanF18
+  ${ElseIf} $R0 == 19
+    StrCpy $R3 $BaiyanF19
+  ${ElseIf} $R0 == 20
+    StrCpy $R3 $BaiyanF20
+  ${EndIf}
 FunctionEnd
 
 Function BaiyanInstShow
@@ -445,6 +698,30 @@ Function BaiyanInstShow
   StrCpy $BaiyanBtnFont ""
   StrCpy $BaiyanInner ""
   StrCpy $BaiyanEdit ""
+  StrCpy $BaiyanFrameIdx -1
+  StrCpy $BaiyanShownPct 0
+  StrCpy $BaiyanSeenUnder 0
+  StrCpy $BaiyanF00 ""
+  StrCpy $BaiyanF01 ""
+  StrCpy $BaiyanF02 ""
+  StrCpy $BaiyanF03 ""
+  StrCpy $BaiyanF04 ""
+  StrCpy $BaiyanF05 ""
+  StrCpy $BaiyanF06 ""
+  StrCpy $BaiyanF07 ""
+  StrCpy $BaiyanF08 ""
+  StrCpy $BaiyanF09 ""
+  StrCpy $BaiyanF10 ""
+  StrCpy $BaiyanF11 ""
+  StrCpy $BaiyanF12 ""
+  StrCpy $BaiyanF13 ""
+  StrCpy $BaiyanF14 ""
+  StrCpy $BaiyanF15 ""
+  StrCpy $BaiyanF16 ""
+  StrCpy $BaiyanF17 ""
+  StrCpy $BaiyanF18 ""
+  StrCpy $BaiyanF19 ""
+  StrCpy $BaiyanF20 ""
   Call BaiyanPrepare
   ${If} $BaiyanInner == 0
     Return
@@ -458,20 +735,10 @@ Function BaiyanInstShow
   StrCpy $R9 "$PLUGINSDIR\installer-bg.bmp"
   Call BaiyanLoadBg
 
-  ; 进度条：关闭主题 → 墨红配色 → 挪到底图预留的轨道 → 提到 z 序顶端
+  ; 原生进度条隐藏，只留作「读数」：NSIS 照旧更新它的位置与量程，定时器读来驱动画面。
+  ; 用户看到的进度条是下面那 21 帧朱砂笔触位图。
   ${If} $BaiyanProgress != ""
-    System::Call 'uxtheme::SetWindowTheme(p $BaiyanProgress, w "", w "") i .R0'
-    SendMessage $BaiyanProgress ${PBM_SETBKCOLOR} 0 ${BAIYAN_TRACK_BGR} $R0
-    SendMessage $BaiyanProgress ${PBM_SETBARCOLOR} 0 ${BAIYAN_ACCENT_BGR} $R0
-    IntOp $R0 ${BAIYAN_TRACK_X} * $BaiyanScale
-    IntOp $R0 $R0 / 100
-    IntOp $R1 ${BAIYAN_TRACK_Y} * $BaiyanScale
-    IntOp $R1 $R1 / 100
-    IntOp $R2 ${BAIYAN_TRACK_W} * $BaiyanScale
-    IntOp $R2 $R2 / 100
-    IntOp $R3 ${BAIYAN_TRACK_H} * $BaiyanScale
-    IntOp $R3 $R3 / 100
-    System::Call 'user32::SetWindowPos(p $BaiyanProgress, p 0, i $R0, i $R1, i $R2, i $R3, i 0x0050) i .R4'
+    ShowWindow $BaiyanProgress ${SW_HIDE}
   ${EndIf}
 
   ; 百分比数字（右对齐到轨道右端）
@@ -491,10 +758,202 @@ Function BaiyanInstShow
   System::Call 'user32::CreateWindowEx(i 0, w "Static", w "0%", i ${WS_CHILD}|${WS_VISIBLE}|${SS_RIGHT}, i $R0, i $R1, i $R2, i $R3, p $BaiyanCanvas, p 0, p $R5, p 0) p .R6'
   StrCpy $BaiyanPct $R6
   ${If} $BaiyanPct <> ""
-    SetCtlColors $BaiyanPct ${BAIYAN_ACCENT_RGB} transparent
+    ; 背景必须是不透明的页面底色（该区域整块都是 --bg 纯色）：
+    ; 用 transparent 时 Static 每次改文字只重画字形、不清旧字，20% → 78% → 100% 会叠影成一团。
+    SetCtlColors $BaiyanPct ${BAIYAN_ACCENT_RGB} ${BAIYAN_BG_RGB}
     SendMessage $BaiyanPct ${WM_SETFONT} $BaiyanPctFont 1 $R0
     SendMessage $BaiyanPct ${WM_SETTEXT} 0 "STR:0%" $R0
   ${EndIf}
+
+  ; ------------------------------------------------------------------
+  ; 朱砂笔触进度条：21 帧位图（stroke-00..20.bmp，0%..100%，每 5% 一帧）
+  ; 页面 SHOW 里一次性全部建好并设图（LoadImage 不能在定时器里调）；
+  ; 安装过程中定时器只用内置 ShowWindow 在帧之间切换。
+  ; ------------------------------------------------------------------
+  IntOp $R7 ${BAIYAN_STROKE_X} * $BaiyanScale
+  IntOp $R7 $R7 / 100
+  IntOp $R8 ${BAIYAN_STROKE_Y} * $BaiyanScale
+  IntOp $R8 $R8 / 100
+  IntOp $R9 ${BAIYAN_STROKE_W} * $BaiyanScale
+  IntOp $R9 $R9 / 100
+  IntOp $R4 ${BAIYAN_STROKE_H} * $BaiyanScale
+  IntOp $R4 $R4 / 100
+  System::Call 'kernel32::GetModuleHandle(p 0) p .R5'
+  System::Call 'user32::LoadImage(p 0, t "$PLUGINSDIR\stroke-00.bmp", i ${IMAGE_BITMAP}, i 0, i 0, i ${LR_LOADFROMFILE}) p .R1'
+  System::Call 'user32::CreateWindowEx(i 0, w "Static", w "", i ${WS_CHILD}|${WS_CLIPSIBLINGS}|${SS_BITMAP}, i $R7, i $R8, i $R9, i $R4, p $BaiyanCanvas, p 0, p $R5, p 0) p .R6'
+  StrCpy $BaiyanF00 $R6
+  ${If} $R6 <> ""
+    ${If} $R1 <> 0
+      SendMessage $R6 ${STM_SETIMAGE} ${IMAGE_BITMAP} $R1 $R2
+    ${EndIf}
+  ${EndIf}
+  System::Call 'user32::LoadImage(p 0, t "$PLUGINSDIR\stroke-01.bmp", i ${IMAGE_BITMAP}, i 0, i 0, i ${LR_LOADFROMFILE}) p .R1'
+  System::Call 'user32::CreateWindowEx(i 0, w "Static", w "", i ${WS_CHILD}|${WS_CLIPSIBLINGS}|${SS_BITMAP}, i $R7, i $R8, i $R9, i $R4, p $BaiyanCanvas, p 0, p $R5, p 0) p .R6'
+  StrCpy $BaiyanF01 $R6
+  ${If} $R6 <> ""
+    ${If} $R1 <> 0
+      SendMessage $R6 ${STM_SETIMAGE} ${IMAGE_BITMAP} $R1 $R2
+    ${EndIf}
+  ${EndIf}
+  System::Call 'user32::LoadImage(p 0, t "$PLUGINSDIR\stroke-02.bmp", i ${IMAGE_BITMAP}, i 0, i 0, i ${LR_LOADFROMFILE}) p .R1'
+  System::Call 'user32::CreateWindowEx(i 0, w "Static", w "", i ${WS_CHILD}|${WS_CLIPSIBLINGS}|${SS_BITMAP}, i $R7, i $R8, i $R9, i $R4, p $BaiyanCanvas, p 0, p $R5, p 0) p .R6'
+  StrCpy $BaiyanF02 $R6
+  ${If} $R6 <> ""
+    ${If} $R1 <> 0
+      SendMessage $R6 ${STM_SETIMAGE} ${IMAGE_BITMAP} $R1 $R2
+    ${EndIf}
+  ${EndIf}
+  System::Call 'user32::LoadImage(p 0, t "$PLUGINSDIR\stroke-03.bmp", i ${IMAGE_BITMAP}, i 0, i 0, i ${LR_LOADFROMFILE}) p .R1'
+  System::Call 'user32::CreateWindowEx(i 0, w "Static", w "", i ${WS_CHILD}|${WS_CLIPSIBLINGS}|${SS_BITMAP}, i $R7, i $R8, i $R9, i $R4, p $BaiyanCanvas, p 0, p $R5, p 0) p .R6'
+  StrCpy $BaiyanF03 $R6
+  ${If} $R6 <> ""
+    ${If} $R1 <> 0
+      SendMessage $R6 ${STM_SETIMAGE} ${IMAGE_BITMAP} $R1 $R2
+    ${EndIf}
+  ${EndIf}
+  System::Call 'user32::LoadImage(p 0, t "$PLUGINSDIR\stroke-04.bmp", i ${IMAGE_BITMAP}, i 0, i 0, i ${LR_LOADFROMFILE}) p .R1'
+  System::Call 'user32::CreateWindowEx(i 0, w "Static", w "", i ${WS_CHILD}|${WS_CLIPSIBLINGS}|${SS_BITMAP}, i $R7, i $R8, i $R9, i $R4, p $BaiyanCanvas, p 0, p $R5, p 0) p .R6'
+  StrCpy $BaiyanF04 $R6
+  ${If} $R6 <> ""
+    ${If} $R1 <> 0
+      SendMessage $R6 ${STM_SETIMAGE} ${IMAGE_BITMAP} $R1 $R2
+    ${EndIf}
+  ${EndIf}
+  System::Call 'user32::LoadImage(p 0, t "$PLUGINSDIR\stroke-05.bmp", i ${IMAGE_BITMAP}, i 0, i 0, i ${LR_LOADFROMFILE}) p .R1'
+  System::Call 'user32::CreateWindowEx(i 0, w "Static", w "", i ${WS_CHILD}|${WS_CLIPSIBLINGS}|${SS_BITMAP}, i $R7, i $R8, i $R9, i $R4, p $BaiyanCanvas, p 0, p $R5, p 0) p .R6'
+  StrCpy $BaiyanF05 $R6
+  ${If} $R6 <> ""
+    ${If} $R1 <> 0
+      SendMessage $R6 ${STM_SETIMAGE} ${IMAGE_BITMAP} $R1 $R2
+    ${EndIf}
+  ${EndIf}
+  System::Call 'user32::LoadImage(p 0, t "$PLUGINSDIR\stroke-06.bmp", i ${IMAGE_BITMAP}, i 0, i 0, i ${LR_LOADFROMFILE}) p .R1'
+  System::Call 'user32::CreateWindowEx(i 0, w "Static", w "", i ${WS_CHILD}|${WS_CLIPSIBLINGS}|${SS_BITMAP}, i $R7, i $R8, i $R9, i $R4, p $BaiyanCanvas, p 0, p $R5, p 0) p .R6'
+  StrCpy $BaiyanF06 $R6
+  ${If} $R6 <> ""
+    ${If} $R1 <> 0
+      SendMessage $R6 ${STM_SETIMAGE} ${IMAGE_BITMAP} $R1 $R2
+    ${EndIf}
+  ${EndIf}
+  System::Call 'user32::LoadImage(p 0, t "$PLUGINSDIR\stroke-07.bmp", i ${IMAGE_BITMAP}, i 0, i 0, i ${LR_LOADFROMFILE}) p .R1'
+  System::Call 'user32::CreateWindowEx(i 0, w "Static", w "", i ${WS_CHILD}|${WS_CLIPSIBLINGS}|${SS_BITMAP}, i $R7, i $R8, i $R9, i $R4, p $BaiyanCanvas, p 0, p $R5, p 0) p .R6'
+  StrCpy $BaiyanF07 $R6
+  ${If} $R6 <> ""
+    ${If} $R1 <> 0
+      SendMessage $R6 ${STM_SETIMAGE} ${IMAGE_BITMAP} $R1 $R2
+    ${EndIf}
+  ${EndIf}
+  System::Call 'user32::LoadImage(p 0, t "$PLUGINSDIR\stroke-08.bmp", i ${IMAGE_BITMAP}, i 0, i 0, i ${LR_LOADFROMFILE}) p .R1'
+  System::Call 'user32::CreateWindowEx(i 0, w "Static", w "", i ${WS_CHILD}|${WS_CLIPSIBLINGS}|${SS_BITMAP}, i $R7, i $R8, i $R9, i $R4, p $BaiyanCanvas, p 0, p $R5, p 0) p .R6'
+  StrCpy $BaiyanF08 $R6
+  ${If} $R6 <> ""
+    ${If} $R1 <> 0
+      SendMessage $R6 ${STM_SETIMAGE} ${IMAGE_BITMAP} $R1 $R2
+    ${EndIf}
+  ${EndIf}
+  System::Call 'user32::LoadImage(p 0, t "$PLUGINSDIR\stroke-09.bmp", i ${IMAGE_BITMAP}, i 0, i 0, i ${LR_LOADFROMFILE}) p .R1'
+  System::Call 'user32::CreateWindowEx(i 0, w "Static", w "", i ${WS_CHILD}|${WS_CLIPSIBLINGS}|${SS_BITMAP}, i $R7, i $R8, i $R9, i $R4, p $BaiyanCanvas, p 0, p $R5, p 0) p .R6'
+  StrCpy $BaiyanF09 $R6
+  ${If} $R6 <> ""
+    ${If} $R1 <> 0
+      SendMessage $R6 ${STM_SETIMAGE} ${IMAGE_BITMAP} $R1 $R2
+    ${EndIf}
+  ${EndIf}
+  System::Call 'user32::LoadImage(p 0, t "$PLUGINSDIR\stroke-10.bmp", i ${IMAGE_BITMAP}, i 0, i 0, i ${LR_LOADFROMFILE}) p .R1'
+  System::Call 'user32::CreateWindowEx(i 0, w "Static", w "", i ${WS_CHILD}|${WS_CLIPSIBLINGS}|${SS_BITMAP}, i $R7, i $R8, i $R9, i $R4, p $BaiyanCanvas, p 0, p $R5, p 0) p .R6'
+  StrCpy $BaiyanF10 $R6
+  ${If} $R6 <> ""
+    ${If} $R1 <> 0
+      SendMessage $R6 ${STM_SETIMAGE} ${IMAGE_BITMAP} $R1 $R2
+    ${EndIf}
+  ${EndIf}
+  System::Call 'user32::LoadImage(p 0, t "$PLUGINSDIR\stroke-11.bmp", i ${IMAGE_BITMAP}, i 0, i 0, i ${LR_LOADFROMFILE}) p .R1'
+  System::Call 'user32::CreateWindowEx(i 0, w "Static", w "", i ${WS_CHILD}|${WS_CLIPSIBLINGS}|${SS_BITMAP}, i $R7, i $R8, i $R9, i $R4, p $BaiyanCanvas, p 0, p $R5, p 0) p .R6'
+  StrCpy $BaiyanF11 $R6
+  ${If} $R6 <> ""
+    ${If} $R1 <> 0
+      SendMessage $R6 ${STM_SETIMAGE} ${IMAGE_BITMAP} $R1 $R2
+    ${EndIf}
+  ${EndIf}
+  System::Call 'user32::LoadImage(p 0, t "$PLUGINSDIR\stroke-12.bmp", i ${IMAGE_BITMAP}, i 0, i 0, i ${LR_LOADFROMFILE}) p .R1'
+  System::Call 'user32::CreateWindowEx(i 0, w "Static", w "", i ${WS_CHILD}|${WS_CLIPSIBLINGS}|${SS_BITMAP}, i $R7, i $R8, i $R9, i $R4, p $BaiyanCanvas, p 0, p $R5, p 0) p .R6'
+  StrCpy $BaiyanF12 $R6
+  ${If} $R6 <> ""
+    ${If} $R1 <> 0
+      SendMessage $R6 ${STM_SETIMAGE} ${IMAGE_BITMAP} $R1 $R2
+    ${EndIf}
+  ${EndIf}
+  System::Call 'user32::LoadImage(p 0, t "$PLUGINSDIR\stroke-13.bmp", i ${IMAGE_BITMAP}, i 0, i 0, i ${LR_LOADFROMFILE}) p .R1'
+  System::Call 'user32::CreateWindowEx(i 0, w "Static", w "", i ${WS_CHILD}|${WS_CLIPSIBLINGS}|${SS_BITMAP}, i $R7, i $R8, i $R9, i $R4, p $BaiyanCanvas, p 0, p $R5, p 0) p .R6'
+  StrCpy $BaiyanF13 $R6
+  ${If} $R6 <> ""
+    ${If} $R1 <> 0
+      SendMessage $R6 ${STM_SETIMAGE} ${IMAGE_BITMAP} $R1 $R2
+    ${EndIf}
+  ${EndIf}
+  System::Call 'user32::LoadImage(p 0, t "$PLUGINSDIR\stroke-14.bmp", i ${IMAGE_BITMAP}, i 0, i 0, i ${LR_LOADFROMFILE}) p .R1'
+  System::Call 'user32::CreateWindowEx(i 0, w "Static", w "", i ${WS_CHILD}|${WS_CLIPSIBLINGS}|${SS_BITMAP}, i $R7, i $R8, i $R9, i $R4, p $BaiyanCanvas, p 0, p $R5, p 0) p .R6'
+  StrCpy $BaiyanF14 $R6
+  ${If} $R6 <> ""
+    ${If} $R1 <> 0
+      SendMessage $R6 ${STM_SETIMAGE} ${IMAGE_BITMAP} $R1 $R2
+    ${EndIf}
+  ${EndIf}
+  System::Call 'user32::LoadImage(p 0, t "$PLUGINSDIR\stroke-15.bmp", i ${IMAGE_BITMAP}, i 0, i 0, i ${LR_LOADFROMFILE}) p .R1'
+  System::Call 'user32::CreateWindowEx(i 0, w "Static", w "", i ${WS_CHILD}|${WS_CLIPSIBLINGS}|${SS_BITMAP}, i $R7, i $R8, i $R9, i $R4, p $BaiyanCanvas, p 0, p $R5, p 0) p .R6'
+  StrCpy $BaiyanF15 $R6
+  ${If} $R6 <> ""
+    ${If} $R1 <> 0
+      SendMessage $R6 ${STM_SETIMAGE} ${IMAGE_BITMAP} $R1 $R2
+    ${EndIf}
+  ${EndIf}
+  System::Call 'user32::LoadImage(p 0, t "$PLUGINSDIR\stroke-16.bmp", i ${IMAGE_BITMAP}, i 0, i 0, i ${LR_LOADFROMFILE}) p .R1'
+  System::Call 'user32::CreateWindowEx(i 0, w "Static", w "", i ${WS_CHILD}|${WS_CLIPSIBLINGS}|${SS_BITMAP}, i $R7, i $R8, i $R9, i $R4, p $BaiyanCanvas, p 0, p $R5, p 0) p .R6'
+  StrCpy $BaiyanF16 $R6
+  ${If} $R6 <> ""
+    ${If} $R1 <> 0
+      SendMessage $R6 ${STM_SETIMAGE} ${IMAGE_BITMAP} $R1 $R2
+    ${EndIf}
+  ${EndIf}
+  System::Call 'user32::LoadImage(p 0, t "$PLUGINSDIR\stroke-17.bmp", i ${IMAGE_BITMAP}, i 0, i 0, i ${LR_LOADFROMFILE}) p .R1'
+  System::Call 'user32::CreateWindowEx(i 0, w "Static", w "", i ${WS_CHILD}|${WS_CLIPSIBLINGS}|${SS_BITMAP}, i $R7, i $R8, i $R9, i $R4, p $BaiyanCanvas, p 0, p $R5, p 0) p .R6'
+  StrCpy $BaiyanF17 $R6
+  ${If} $R6 <> ""
+    ${If} $R1 <> 0
+      SendMessage $R6 ${STM_SETIMAGE} ${IMAGE_BITMAP} $R1 $R2
+    ${EndIf}
+  ${EndIf}
+  System::Call 'user32::LoadImage(p 0, t "$PLUGINSDIR\stroke-18.bmp", i ${IMAGE_BITMAP}, i 0, i 0, i ${LR_LOADFROMFILE}) p .R1'
+  System::Call 'user32::CreateWindowEx(i 0, w "Static", w "", i ${WS_CHILD}|${WS_CLIPSIBLINGS}|${SS_BITMAP}, i $R7, i $R8, i $R9, i $R4, p $BaiyanCanvas, p 0, p $R5, p 0) p .R6'
+  StrCpy $BaiyanF18 $R6
+  ${If} $R6 <> ""
+    ${If} $R1 <> 0
+      SendMessage $R6 ${STM_SETIMAGE} ${IMAGE_BITMAP} $R1 $R2
+    ${EndIf}
+  ${EndIf}
+  System::Call 'user32::LoadImage(p 0, t "$PLUGINSDIR\stroke-19.bmp", i ${IMAGE_BITMAP}, i 0, i 0, i ${LR_LOADFROMFILE}) p .R1'
+  System::Call 'user32::CreateWindowEx(i 0, w "Static", w "", i ${WS_CHILD}|${WS_CLIPSIBLINGS}|${SS_BITMAP}, i $R7, i $R8, i $R9, i $R4, p $BaiyanCanvas, p 0, p $R5, p 0) p .R6'
+  StrCpy $BaiyanF19 $R6
+  ${If} $R6 <> ""
+    ${If} $R1 <> 0
+      SendMessage $R6 ${STM_SETIMAGE} ${IMAGE_BITMAP} $R1 $R2
+    ${EndIf}
+  ${EndIf}
+  System::Call 'user32::LoadImage(p 0, t "$PLUGINSDIR\stroke-20.bmp", i ${IMAGE_BITMAP}, i 0, i 0, i ${LR_LOADFROMFILE}) p .R1'
+  System::Call 'user32::CreateWindowEx(i 0, w "Static", w "", i ${WS_CHILD}|${WS_CLIPSIBLINGS}|${SS_BITMAP}, i $R7, i $R8, i $R9, i $R4, p $BaiyanCanvas, p 0, p $R5, p 0) p .R6'
+  StrCpy $BaiyanF20 $R6
+  ${If} $R6 <> ""
+    ${If} $R1 <> 0
+      SendMessage $R6 ${STM_SETIMAGE} ${IMAGE_BITMAP} $R1 $R2
+    ${EndIf}
+  ${EndIf}
+  ; 先显示第 0 帧（只有稿纸刻度），等定时器按真实进度切换
+  ${If} $BaiyanF00 != ""
+    ShowWindow $BaiyanF00 ${SW_SHOWNOACTIVATE}
+  ${EndIf}
+  StrCpy $BaiyanFrameIdx 0
+  StrCpy $BaiyanShownPct 0
+  StrCpy $BaiyanSeenUnder 0
 
   ; 停靠系统自带的三个按钮（下一步 / 取消 / 上一步）：全部挪到屏幕外。
   ; 安装完成时 NSIS 会把它们改成「关闭(&L)」并重新显示（除位置以外还会改文字/可用性），
@@ -556,6 +1015,15 @@ FunctionEnd
 ; 把当前进度页画面切成完成态：
 ; 藏进度条 / 百分比，底图换成 done，显示自建的「立即体验」按钮
 Function BaiyanShowDone
+  ; 藏掉当前显示的笔触帧
+  ${If} $BaiyanFrameIdx >= 0
+    StrCpy $R0 $BaiyanFrameIdx
+    Call BaiyanFrameHandle
+    ${If} $R3 != ""
+      ShowWindow $R3 ${SW_HIDE}
+    ${EndIf}
+    StrCpy $BaiyanFrameIdx -1
+  ${EndIf}
   ${If} $BaiyanProgress != ""
     ShowWindow $BaiyanProgress ${SW_HIDE}
   ${EndIf}

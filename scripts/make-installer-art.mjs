@@ -4,10 +4,14 @@
  * 流程：build/installer-{start,bg,done}.html → Chrome headless 截图（按缩放档位）→ PNG
  *       → scripts/png-to-bmp.py → 24-bit BMP（NSIS LoadImage 只认 BMP/ICO）。
  *
+ * 另：installer-stroke.html 按进度 0/5/…/100% 渲染 21 帧「稿纸刻度 + 朱砂笔触」进度条
+ *     （build/stroke-XX@档位.png / .bmp），由安装器逐帧切换。
+ *
  * 档位与 installer.nsh 中的 BAIYAN_SCALES 一致：100 / 125 / 150 / 175 / 200。
  * 产物：
- *   build/installer-bg@100.png … @200.png    （提交进仓库）
- *   build/installer-bg@100.bmp … @200.bmp    （生成物，不进仓库）
+ *   build/installer-{start,bg,done}@100.png … @200.png    （提交进仓库）
+ *   build/installer-{start,bg,done}@100.bmp … @200.bmp    （生成物，不进仓库）
+ *   build/stroke-00…20@档位.png / .bmp                    （生成物，不进仓库）
  *
  * 用法：node scripts/make-installer-art.mjs [--png-only]
  */
@@ -63,9 +67,40 @@ for (const scale of SCALES) {
   }
 }
 
+// 进度条逐帧：0%…100%，每 5% 一帧（与 installer.nsh 的 BAIYAN_STROKE_FRAMES=21 对应）
+const STROKE_W = 876;
+const STROKE_H = 24;
+const STROKE_STEPS = 5;
+const strokeNames = [];
+for (const scale of SCALES) {
+  for (let k = 0; k <= 100 / STROKE_STEPS; k++) {
+    const pct = k * STROKE_STEPS;
+    const name = `stroke-${String(k).padStart(2, "0")}`;
+    const html = path.join(build, "installer-stroke.html");
+    const png = path.join(build, `${name}@${scale}.png`);
+    const url = "file:///" + html.replace(/\\/g, "/") + `?p=${pct}`;
+    execFileSync(
+      chrome,
+      [
+        "--headless=new",
+        "--disable-gpu",
+        "--hide-scrollbars",
+        "--force-device-scale-factor=" + scale / 100,
+        `--window-size=${STROKE_W},${STROKE_H}`,
+        `--screenshot=${png}`,
+        url,
+      ],
+      { stdio: "ignore" }
+    );
+    strokeNames.push(`${name}@${scale}`);
+  }
+  console.log(`stroke@${scale}: ${strokeNames.length} frames so far`);
+}
+
 if (!process.argv.includes("--png-only")) {
   const names = [];
   for (const page of PAGES) for (const scale of SCALES) names.push(`${page}@${scale}`);
+  names.push(...strokeNames);
   const res = spawnSync("python", [path.join(here, "png-to-bmp.py"), ...names], {
     stdio: "inherit",
     cwd: root,
