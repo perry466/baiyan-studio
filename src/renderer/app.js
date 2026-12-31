@@ -154,37 +154,90 @@ function bindSelect(id, options, current, onChange) {
   root._setOptions = (next, cur) => { opts = next; if (cur !== undefined) selected = cur; render(); };
 }
 
-/* ---- 极简 Markdown 预览（与博客排版近似） ---- */
+/* ---- Markdown 实时预览：marked（GFM），原始 HTML 仅以文本呈现 ---- */
+const mdParser = (() => {
+  if (!window.marked || !window.marked.Marked) return null;
+  const instance = new window.marked.Marked({ gfm: true, breaks: false });
+  instance.use({ renderer: { html({ text }) { return escapeHtml(text); } } });
+  return instance;
+})();
+
 function renderPreview() {
+  const box = $("preview");
+  if (!box) return;
+  const title = $("titleInput")?.value.trim() || "";
   const src = $("mdInput")?.value || "";
-  const title = $("titleInput")?.value || "";
-  let html = `<h1>${escapeHtml(title)}</h1>`;
-  const lines = src.split("\n");
-  let i = 0, listOpen = false;
-  const inline = (s) => escapeHtml(s)
-    .replace(/`([^`]+)`/g, "<code>$1</code>")
-    .replace(/\*\*([^*]+)\*\*/g, "<b>$1</b>")
-    .replace(/\[([^\]]+)\]\(([^)]+)\)/g, '<a href="$2">$1</a>');
-  while (i < lines.length) {
-    const l = lines[i];
-    if (l.startsWith("```")) {
-      const code = [];
-      let i2 = i + 1;
-      while (i2 < lines.length && !lines[i2].startsWith("```")) code.push(lines[i2++]);
-      html += `<pre><code>${escapeHtml(code.join("\n"))}</code></pre>`;
-      i = i2 + 1;
-      continue;
-    }
-    if (l.startsWith("## ")) { if (listOpen) { html += "</ul>"; listOpen = false; } html += `<h2>${inline(l.slice(3))}</h2>`; i++; continue; }
-    if (l.startsWith("> ")) { if (listOpen) { html += "</ul>"; listOpen = false; } html += `<blockquote>${inline(l.slice(2))}</blockquote>`; i++; continue; }
-    if (l.startsWith("- ")) { if (!listOpen) { html += "<ul>"; listOpen = true; } html += `<li>${inline(l.slice(2))}</li>`; i++; continue; }
-    if (!l.trim()) { if (listOpen) { html += "</ul>"; listOpen = false; } i++; continue; }
-    if (listOpen) { html += "</ul>"; listOpen = false; }
-    html += `<p>${inline(l)}</p>`;
-    i++;
+  let html = "";
+  if (mdParser) {
+    try { html = mdParser.parse(src); }
+    catch { html = `<p>${escapeHtml(src).replace(/\n/g, "<br>")}</p>`; }
+  } else {
+    html = `<p>${escapeHtml(src).replace(/\n/g, "<br>")}</p>`;
   }
-  if (listOpen) html += "</ul>";
-  if ($("preview")) $("preview").innerHTML = html;
+  box.innerHTML = (title ? `<h1>${escapeHtml(title)}</h1>` : "") + html;
+}
+
+/** 同步标题下方的元信息摘要（分类/语言/草稿/置顶），避免为看状态展开整个面板 */
+function syncMetaSummary() {
+  const catVal = $("categorySelect")?._getValue?.() || "";
+  const cat = (S.config?.categories || []).find((c) => c.slug === catVal);
+  const set = (id, text) => { const el = $(id); if (el) el.textContent = text; };
+  set("metaChipCat", cat ? cat.label : (catVal || "未分类"));
+  set("metaChipLang", $("langSelect")?._getValue?.() === "en" ? "English · en" : "中文 · zh");
+  set("metaChipFlags", [$("draftInput")?.checked && "草稿", $("pinnedInput")?.checked && "置顶"].filter(Boolean).join(" · "));
+}
+
+/** Markdown 快捷插入：支持选中多行、块级每行加前缀，并即时刷新预览 */
+function mdApply(action) {
+  const ta = $("mdInput");
+  if (!ta) return;
+  const start = ta.selectionStart ?? ta.value.length;
+  const end = ta.selectionEnd ?? start;
+  const sel = ta.value.slice(start, end);
+  let insert = sel, caret = start, caretEnd = null;
+  const wrap = (pre, suf = pre, placeholder = "文字") => {
+    const body = sel || placeholder;
+    insert = pre + body + suf;
+    caret = start + pre.length;
+    caretEnd = caret + body.length;
+  };
+  const block = (linePrefix, placeholder = "内容") => {
+    const lines = (sel || placeholder).split("\n");
+    insert = lines.map((l, i) => (linePrefix === "1. " ? `${i + 1}. ` : linePrefix) + l).join("\n");
+    caret = start;
+    caretEnd = start + insert.length;
+  };
+  switch (action) {
+    case "h2": block("## ", "二级标题"); break;
+    case "h3": block("### ", "三级标题"); break;
+    case "bold": wrap("**", "**", "加粗文字"); break;
+    case "italic": wrap("*", "*", "斜体文字"); break;
+    case "del": wrap("~~", "~~", "删除文字"); break;
+    case "quote": block("> ", "引用内容"); break;
+    case "ul": block("- ", "列表项"); break;
+    case "ol": block("1. ", "列表项"); break;
+    case "task": block("- [ ] ", "待办事项"); break;
+    case "code": wrap("`", "`", "code"); break;
+    case "fence": {
+      const body = sel || "代码";
+      const pre = "\n```\n", suf = "\n```\n";
+      insert = pre + body + suf;
+      caret = start + pre.length;
+      caretEnd = caret + body.length;
+      break;
+    }
+    case "link": wrap("[", "](https://)", "链接文字"); break;
+    case "table":
+      insert = "\n| 列一 | 列二 |\n| --- | --- |\n| 内容 | 内容 |\n";
+      caret = caretEnd = start + insert.length;
+      break;
+    default: return;
+  }
+  ta.value = ta.value.slice(0, start) + insert + ta.value.slice(end);
+  ta.focus();
+  ta.setSelectionRange(caret, caretEnd ?? caret);
+  markDirty();
+  renderPreview();
 }
 
 /* ---- 设置 ---- */
@@ -311,6 +364,8 @@ async function loadStatus() {
 function renderList() {
   const el = $("postList");
   if (!el) return;
+  const count = $("postCount");
+  if (count) count.textContent = String(S.posts.length);
   el.innerHTML = S.posts.map((p) => `
     <button class="post-card ${S.cur === p.path ? "active" : ""}" data-path="${escapeHtml(p.path)}">
       <div class="post-card__top">
@@ -340,6 +395,7 @@ async function openPost(rel) {
     if ($("categorySelect") && $("categorySelect")._setValue) $("categorySelect")._setValue(post.fields.category || "");
     $("saveStateText").textContent = "已载入 · " + rel.split("/").pop();
     renderList();
+    syncMetaSummary();
     renderPreview();
   } catch (e) { toast("打开失败：" + e.message, 5000); }
 }
@@ -349,7 +405,7 @@ function clearEditor() {
   ["titleInput", "descInput", "dateInput", "tagsInput", "mdInput"].forEach((id) => { $(id).value = ""; });
   $("draftInput").checked = false; $("pinnedInput").checked = false;
   $("saveStateText").textContent = "未打开文章";
-  renderList(); renderPreview();
+  renderList(); syncMetaSummary(); renderPreview();
 }
 
 function fillCategories() {
@@ -359,11 +415,12 @@ function fillCategories() {
   const root = $("categorySelect");
   if (!root) return;
   if (!root._bound) {
-    bindSelect("categorySelect", opts, "", () => markDirty());
+    bindSelect("categorySelect", opts, "", () => { markDirty(); syncMetaSummary(); });
     root._bound = true;
   } else {
     const cur = root._getValue();
     root._setOptions(opts, cur && cats.some((c) => c.slug === cur) ? cur : "");
+    syncMetaSummary();
   }
 }
 
@@ -542,6 +599,8 @@ async function loadSitePages() {
 function renderPageList() {
   const el = $("pageList");
   if (!el) return;
+  const count = $("pageCount");
+  if (count) count.textContent = String(S.sitePages.length);
   el.innerHTML = S.sitePages.map((p) => `
     <button class="post-card ${S.curPage === p.path ? "active" : ""}" data-page="${escapeHtml(p.path)}">
       <div class="post-card__top">
@@ -1337,7 +1396,7 @@ function bind() {
   bindSelect("langSelect", [
     { value: "zh", label: "中文 · zh" },
     { value: "en", label: "English · en" },
-  ], "zh", () => markDirty());
+  ], "zh", () => { markDirty(); syncMetaSummary(); });
 
   $("railToggle").onclick = () => document.querySelector(".app").classList.toggle("rail-collapsed");
   $("searchbox").onclick = function () {
@@ -1357,6 +1416,7 @@ function bind() {
     const mode = b.dataset.mode;
     $("editPane").style.display = mode === "preview" ? "none" : "flex";
     $("previewPane").style.display = mode === "edit" ? "none" : "flex";
+    if (mode !== "edit") renderPreview();
   });
 
   $("postList").addEventListener("click", (e) => {
@@ -1365,6 +1425,23 @@ function bind() {
   });
   ["titleInput", "descInput", "mdInput", "tagsInput", "dateInput"].forEach((id) => {
     $(id).addEventListener("input", () => { markDirty(); if (id === "mdInput" || id === "titleInput") renderPreview(); });
+  });
+  ["draftInput", "pinnedInput"].forEach((id) => $(id).addEventListener("change", syncMetaSummary));
+  $("btnToggleMeta").onclick = () => {
+    const panel = $("metaPanel");
+    const open = panel.hidden;
+    panel.hidden = !open;
+    $("btnToggleMeta").setAttribute("aria-expanded", String(open));
+  };
+  $("mdToolbar").addEventListener("click", (e) => {
+    const btn = e.target.closest("button[data-md]");
+    if (btn) mdApply(btn.dataset.md);
+  });
+  $("mdInput").addEventListener("keydown", (e) => {
+    const mod = e.ctrlKey || e.metaKey;
+    if (mod && e.key.toLowerCase() === "b") { e.preventDefault(); mdApply("bold"); }
+    else if (mod && e.key.toLowerCase() === "i") { e.preventDefault(); mdApply("italic"); }
+    else if (mod && e.key.toLowerCase() === "k") { e.preventDefault(); mdApply("link"); }
   });
   $("btnSavePost").onclick = saveCurrent;
   $("btnNewPost").onclick = newPost;
@@ -1520,7 +1597,18 @@ function bind() {
     if (e.key === "Enter" && modal.mode === "prompt") { e.preventDefault(); $("modalOk").click(); }
   });
   document.addEventListener("keydown", (e) => {
-    if (e.key === "Escape" && $("modalMask").classList.contains("on")) modal.close(cancelValue());
+    if (e.key === "Escape" && $("modalMask").classList.contains("on")) { modal.close(cancelValue()); return; }
+    if ($("modalMask").classList.contains("on")) return;
+    const mod = e.ctrlKey || e.metaKey;
+    if (!mod) return;
+    const k = e.key.toLowerCase();
+    if (k === "s") {
+      e.preventDefault();
+      if ($("view-posts").classList.contains("active")) saveCurrent();
+      else if ($("view-pages").classList.contains("active")) savePage();
+    } else if (k === "n" && $("view-posts").classList.contains("active")) {
+      e.preventDefault(); newPost();
+    }
   });
 
   // 发布进度：长任务时明确反馈，消除「卡住了？」的疑虑

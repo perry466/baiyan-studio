@@ -1,6 +1,6 @@
 {
   "name": "baiyan-studio",
-  "version": "2.0.0",
+  "version": "2.1.0",
   "description": "白砚 · 留白博客内容管理后台（可安装、可在线升级的桌面客户端）",
   "main": "dist/main/index.js",
   "author": "perry466",
@@ -18,7 +18,8 @@
     "dist:portable": "tsc && npm run copy:assets && electron-builder --win --x64 portable"
   },
   "dependencies": {
-    "electron-updater": "^6.3.9"
+    "electron-updater": "^6.3.9",
+    "marked": "^18.4.5"
   },
   "devDependencies": {
     "electron": "^45.8.1",

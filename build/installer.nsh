@@ -995,6 +995,12 @@ Function BaiyanInstShow
     System::Call 'user32::EnableWindow(p $HWNDPARENT, i 1) i .R0'
     ${NSD_CreateTimer} BaiyanTimer 120
   ${EndIf}
+
+  ; 底图压到 z 序最底：底图 Static 不带 WS_CLIPSIBLINGS，会盖住后建的笔触帧
+  ; （帧带 WS_CLIPSIBLINGS，被底图裁掉后安装中完全看不见，只在收尾重绘时闪一下）。
+  ${If} $BaiyanBg <> ""
+    System::Call 'user32::SetWindowPos(p $BaiyanBg, p 1, i 0, i 0, i 0, i 0, i 0x0013) i .R0'
+  ${EndIf}
 FunctionEnd
 
 ; ======================================================================
